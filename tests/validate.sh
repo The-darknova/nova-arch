@@ -68,9 +68,9 @@ echo "=== 2. ShellCheck ==="
 if command -v shellcheck >/dev/null 2>&1; then
     for f in "${SCRIPTS[@]}"; do
         if [[ "$f" == "profiledef.sh" ]]; then
-            assert_true "shellcheck $f" shellcheck -s bash -e SC2034 "$f"
+            assert_true "shellcheck $f" shellcheck -x -P SCRIPTDIR -s bash -e SC2034 "$f"
         else
-            assert_true "shellcheck $f" shellcheck -s bash "$f"
+            assert_true "shellcheck $f" shellcheck -x -P SCRIPTDIR -s bash "$f"
         fi
     done
 elif [[ "${REQUIRE_SHELLCHECK:-0}" == "1" ]]; then
@@ -98,6 +98,7 @@ done
 assert_true "autologin.conf exists with --autologin root" grep -q -- '--autologin root' airootfs/etc/systemd/system/getty@tty1.service.d/autologin.conf
 assert_eq "NetworkManager symlink target" "/usr/lib/systemd/system/NetworkManager.service" "$(readlink airootfs/etc/systemd/system/multi-user.target.wants/NetworkManager.service)"
 assert_eq "systemd-timesyncd symlink target" "/usr/lib/systemd/system/systemd-timesyncd.service" "$(readlink airootfs/etc/systemd/system/sysinit.target.wants/systemd-timesyncd.service)"
+assert_true "profiledef.sh uses uefi.systemd-boot bootmode" grep -qF "bootmodes=('uefi.systemd-boot')" profiledef.sh
 assert_true "efiboot entry uses archisosearchuuid=%ARCHISO_UUID%" grep -q 'archisosearchuuid=%ARCHISO_UUID%' efiboot/loader/entries/01-novaarch-x86_64-linux.conf
 
 echo "=== 5. Static regression checks ==="
@@ -195,6 +196,7 @@ assert_true "ssh_pubkey empty allowed" validate_ssh_pubkey ""
 assert_true "ssh_pubkey ed25519 allowed" validate_ssh_pubkey "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITest user@host"
 assert_true "ssh_pubkey github:octocat allowed" validate_ssh_pubkey "github:octocat"
 assert_false "ssh_pubkey bad github user rejected" validate_ssh_pubkey "github:bad/user"
+# shellcheck disable=SC2016
 assert_false "ssh_pubkey command sub rejected" validate_ssh_pubkey '$(id)'
 
 assert_eq "partition_paths /dev/sda" $'/dev/sda1\n/dev/sda2' "$(partition_paths /dev/sda)"
@@ -223,6 +225,7 @@ rm -f "$tmp_bad_cfg"
 
 tmp_inj_cfg=$(mktemp)
 sentinel="/tmp/novaarch-inj-test-$$"
+# shellcheck disable=SC2016
 printf 'HOSTNAME=$(touch %s)\n' "$sentinel" >"$tmp_inj_cfg"
 load_config_file "$tmp_inj_cfg" || true
 assert_false "load_config_file does not execute command substitution" test -e "$sentinel"
@@ -233,7 +236,9 @@ assert_true "novaarch-hyprland-session is executable" test -x airootfs/usr/local
 assert_true "profiledef.sh sets 0:0:755 for novaarch-hyprland-session" grep -qF '["/usr/local/bin/novaarch-hyprland-session"]="0:0:755"' profiledef.sh
 assert_true "greetd launches novaarch-hyprland-session" grep -q '/usr/local/bin/novaarch-hyprland-session' airootfs/root/install.sh
 
+# shellcheck disable=SC2016
 runuser_total=$(grep -c 'runuser -u "\$username"' airootfs/root/install.sh || true)
+# shellcheck disable=SC2016
 runuser_home=$(grep -c 'HOME="/home/\${username}"' airootfs/root/install.sh || true)
 assert_eq "every runuser call explicitly sets HOME" "$runuser_total" "$runuser_home"
 

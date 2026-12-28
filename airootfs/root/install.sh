@@ -819,6 +819,7 @@ CHROOT_EOF
     echo "[5/7] Applying dotfiles repo (if provided)..."
     if [[ -n "$dotfiles_repo" ]]; then
         log "Cloning dotfiles from $dotfiles_repo"
+        # shellcheck disable=SC2016
         if ! arch-chroot /mnt runuser -u "$username" -- env \
             HOME="/home/${username}" \
             USER="$username" \

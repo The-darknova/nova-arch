@@ -19,7 +19,7 @@ if [[ -z "$ROLES_LIB" ]]; then
     exit 1
 fi
 
-# shellcheck source=../../etc/novaarch/roles.sh
+# shellcheck source=../../../etc/novaarch/roles.sh
 source "$ROLES_LIB"
 
 PROFILES_CONF="/etc/novaarch/profiles.conf"
