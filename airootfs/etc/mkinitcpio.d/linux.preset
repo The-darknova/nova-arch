@@ -2,7 +2,7 @@
 
 PRESETS=('archiso')
 
+# Do NOT set ALL_config: passing -c disables loading /etc/mkinitcpio.conf.d/archiso.conf.
 ALL_kver='/boot/vmlinuz-linux'
-ALL_config='/etc/mkinitcpio.conf'
 
 archiso_image="/boot/initramfs-linux.img"

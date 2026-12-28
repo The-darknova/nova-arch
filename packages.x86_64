@@ -10,6 +10,7 @@ mkinitcpio-archiso
 
 # Bootloaders & filesystem tools
 efibootmgr
+syslinux
 gptfdisk
 dosfstools
 e2fsprogs

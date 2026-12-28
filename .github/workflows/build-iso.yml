@@ -44,7 +44,7 @@ jobs:
       - name: Verify live ISO and role packages exist
         run: |
           mapfile -t pkgs < <(grep -Ev '^\s*(#|$)' packages.x86_64)
-          for pkg in "${pkgs[@]}"; do
+          for pkg in "${pkgs[@]}" grub; do
             pacman -Si "$pkg" >/dev/null
           done
           bash -euo pipefail -c '
@@ -68,6 +68,15 @@ jobs:
         run: |
           ls -lh ./out/*.iso
           sha256sum ./out/*.iso | tee ./out/SHA256SUMS
+          iso=$(ls ./out/*.iso | head -n 1)
+          eltorito=$(xorriso -indev "$iso" -report_el_torito plain 2>&1)
+          printf '%s\n' "$eltorito"
+          grep -qE 'El Torito boot img.*BIOS' <<<"$eltorito"
+          grep -qE 'El Torito boot img.*UEFI' <<<"$eltorito"
+          tmpimg=$(mktemp /tmp/novaarch-initramfs-XXXXXX.img)
+          trap 'rm -f "$tmpimg"' EXIT
+          bsdtar -xOf "$iso" arch/boot/x86_64/initramfs-linux.img >"$tmpimg"
+          lsinitcpio "$tmpimg" | grep -qE '(^|/)hooks/archiso$'
 
       - name: Upload ISO artifact
         uses: actions/upload-artifact@v4

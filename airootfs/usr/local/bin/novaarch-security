@@ -94,6 +94,10 @@ cmd_enroll_tpm2() {
 
 cmd_setup_secureboot() {
     require_root
+    if [[ ! -d /sys/firmware/efi/efivars ]]; then
+        printf 'Error: Secure Boot requires UEFI firmware.\n' >&2
+        exit 1
+    fi
     if ! command -v sbctl >/dev/null 2>&1; then
         pacman -S --needed --noconfirm sbctl
     fi

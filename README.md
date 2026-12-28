@@ -1,9 +1,9 @@
 # Nova Arch (Minimal & Tech Powerhouse)
 
-A lean, Anarchy-style custom Arch Linux live, rescue, and installer ISO built with `archiso` and targeting UEFI systems with `systemd-boot`.
+A lean, Anarchy-style custom Arch Linux live, rescue, and installer ISO built with `archiso` and supporting both UEFI (`systemd-boot`) and Legacy BIOS (`syslinux` live ISO + `grub` installed system).
 
 ## Features
-- **UEFI Live & Rescue ISO**: `systemd-boot`, root autologin on `tty1`, `NetworkManager`, `systemd-timesyncd`, plus recovery tools (`tmux`, `openssh`, `rsync`, `wireguard-tools`, `nmap`, `tcpdump`, `mtr`, `bind`, `nvme-cli`, `smartmontools`, `hdparm`, `testdisk`, `ddrescue`, `chntpw`, `lsof`, `jq`).
+- **UEFI & Legacy BIOS Live & Rescue ISO**: `systemd-boot` (UEFI) and `syslinux` (Legacy BIOS), root autologin on `tty1`, `NetworkManager`, `systemd-timesyncd`, plus recovery tools (`tmux`, `openssh`, `rsync`, `wireguard-tools`, `nmap`, `tcpdump`, `mtr`, `bind`, `nvme-cli`, `smartmontools`, `hdparm`, `testdisk`, `ddrescue`, `chntpw`, `lsof`, `jq`).
 - **Dual-Mode Installer (`/root/install.sh`)**:
   - Interactive `dialog` TUI with role profile checklist, input validation, password confirmation, optional SSH public key (`github:<user>` or literal key), and cleanup trap.
   - Unattended declarative mode: `/root/install.sh --config <profile.env> [--yes]` (see [examples/workstation.env.example](examples/workstation.env.example)).
@@ -33,6 +33,7 @@ A lean, Anarchy-style custom Arch Linux live, rescue, and installer ISO built wi
 - `packages.x86_64` - Live and rescue ISO package list
 - `pacman.conf` - Pacman configuration used by `mkarchiso`
 - `efiboot/` - `systemd-boot` config and live ISO entry (`archisosearchuuid`)
+- `syslinux/` - `syslinux` config and Legacy BIOS live ISO entry (`archisosearchuuid`)
 - `examples/workstation.env.example` - Declarative unattended install example
 - `airootfs/` - Live root filesystem overlay (`roles.sh`, `install.sh`, `novaarch-*` CLIs, systemd units, `motd`, bundled agent docs)
 - `tests/validate.sh` - Syntax, ShellCheck, package, overlay, role, and unit tests
@@ -45,15 +46,20 @@ sudo pacman -S archiso
 sudo mkarchiso -v -w /tmp/archiso-tmp -o ./out .
 ```
 
-Live boot in QEMU:
+Live boot in QEMU (UEFI):
 ```bash
-qemu-system-x86_64 -enable-kvm -m 2G -bios /usr/share/edk2/x64/OVMF.fd -cdrom ./out/novaarch-*.iso
+qemu-system-x86_64 -enable-kvm -m 2G -bios /usr/share/edk2/x64/OVMF.4m.fd -cdrom ./out/novaarch-*.iso
 ```
 
-Test full installation onto a virtual disk:
+Live boot in QEMU (Legacy BIOS):
+```bash
+qemu-system-x86_64 -enable-kvm -m 2G -cdrom ./out/novaarch-*.iso
+```
+
+Test full installation onto a virtual disk (UEFI):
 ```bash
 qemu-img create -f qcow2 /tmp/novaarch-test.qcow2 20G
-qemu-system-x86_64 -enable-kvm -m 4G -bios /usr/share/edk2/x64/OVMF.fd \
+qemu-system-x86_64 -enable-kvm -m 4G -bios /usr/share/edk2/x64/OVMF.4m.fd \
   -drive file=/tmp/novaarch-test.qcow2,format=qcow2 \
   -cdrom ./out/novaarch-*.iso -boot d
 ```

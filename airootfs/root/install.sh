@@ -71,12 +71,26 @@ validate_ssh_pubkey() {
     [[ "$key" =~ ^(ssh-(ed25519|rsa)|ecdsa-sha2-nistp(256|384|521)|sk-(ssh-ed25519|ecdsa-sha2-nistp256)@openssh\.com)\ [A-Za-z0-9+/=]+([[:space:]].*)?$ ]]
 }
 
+detect_boot_mode() {
+    local efi_dir="${1:-/sys/firmware/efi/efivars}"
+    if [[ -d "$efi_dir" ]]; then
+        printf 'uefi\n'
+    else
+        printf 'bios\n'
+    fi
+}
+
 partition_paths() {
     local disk="$1"
+    local boot_mode="${2:-uefi}"
+    local sep=""
     if [[ "$disk" =~ (nvme|mmcblk|loop) ]]; then
-        printf '%s\n%s\n' "${disk}p1" "${disk}p2"
+        sep="p"
+    fi
+    if [[ "$boot_mode" == "bios" ]]; then
+        printf '%s\n%s\n%s\n' "${disk}${sep}1" "${disk}${sep}2" "${disk}${sep}3"
     else
-        printf '%s\n%s\n' "${disk}1" "${disk}2"
+        printf '%s\n%s\n' "${disk}${sep}1" "${disk}${sep}2"
     fi
 }
 
@@ -261,10 +275,6 @@ preflight_checks() {
         die "Role library roles.sh not found."
     fi
 
-    if [[ ! -d /sys/firmware/efi/efivars ]]; then
-        die "UEFI mode not detected. This installer targets UEFI systems."
-    fi
-
     timedatectl set-ntp true 2>/dev/null || true
 
     if ! curl -fsS --max-time 10 https://archlinux.org >/dev/null 2>&1; then
@@ -304,6 +314,9 @@ main() {
     trap cleanup EXIT
 
     preflight_checks
+
+    local boot_mode
+    boot_mode=$(detect_boot_mode)
 
     local disk kernel fs snap_limit de hostname username user_pass timezone keymap dotfiles_repo
     local use_luks luks_pass install_yay install_flea ssh_pubkey roles_raw
@@ -370,8 +383,8 @@ main() {
 
         if [[ "$assume_yes" != "yes" ]]; then
             printf 'Unattended install will ERASE ALL DATA on %s.\n' "$disk"
-            printf 'Host=%s User=%s Kernel=%s FS=%s LUKS=%s DE=%s Roles=[%s]\n' \
-                "$hostname" "$username" "$kernel" "$fs" "$use_luks" "$de" "${selected_roles[*]}"
+            printf 'Host=%s User=%s BootMode=%s Kernel=%s FS=%s LUKS=%s DE=%s Roles=[%s]\n' \
+                "$hostname" "$username" "$boot_mode" "$kernel" "$fs" "$use_luks" "$de" "${selected_roles[*]}"
             read -r -p "Proceed? [y/N] " reply
             [[ "$reply" =~ ^[Yy]$ ]] || exit 0
         fi
@@ -492,6 +505,7 @@ main() {
 "Ready to install Nova Arch:
 
 Disk:       $disk (ALL DATA WILL BE ERASED)
+Boot mode:  $boot_mode
 Kernel:     $kernel
 Filesystem: $fs
 Encryption: $use_luks
@@ -506,7 +520,7 @@ AUR (yay):  $install_yay
 Flea FM:    $install_flea
 Dotfiles:   ${dotfiles_repo:-none}
 
-Proceed?" 23 66 || exit 0
+Proceed?" 24 66 || exit 0
     fi
 
     log "Starting Nova Arch install on $disk (kernel=$kernel, fs=$fs, luks=$use_luks, de=$de, roles=${selected_roles[*]:-none})"
@@ -531,22 +545,32 @@ Proceed?" 23 66 || exit 0
         read -r -a gpu_pkgs <<<"$gpu_pkgs_str"
     fi
 
-    local part_efi part_root root_dev
+    local part_boot part_root root_dev
     local -a parts=()
-    mapfile -t parts < <(partition_paths "$disk")
-    part_efi="${parts[0]}"
-    part_root="${parts[1]}"
+    mapfile -t parts < <(partition_paths "$disk" "$boot_mode")
 
-    echo "[1/7] Partitioning $disk..."
-    log "Partitioning $disk"
+    echo "[1/7] Partitioning $disk ($boot_mode)..."
+    log "Partitioning $disk (boot_mode=$boot_mode)"
     CLEANUP_ACTIVE=1
     sgdisk -Z "$disk"
-    sgdisk -n 1:0:+1G -t 1:ef00 -c 1:EFI "$disk"
-    sgdisk -n 2:0:0   -t 2:8300 -c 2:ROOT "$disk"
-    partprobe "$disk"
-    udevadm settle
-
-    mkfs.fat -F32 -n EFI "$part_efi"
+    if [[ "$boot_mode" == "bios" ]]; then
+        part_boot="${parts[1]}"
+        part_root="${parts[2]}"
+        sgdisk -n 1:0:+2M -t 1:ef02 -c 1:BIOSBOOT "$disk"
+        sgdisk -n 2:0:+1G -t 2:8300 -c 2:BOOT "$disk"
+        sgdisk -n 3:0:0   -t 3:8300 -c 3:ROOT "$disk"
+        partprobe "$disk"
+        udevadm settle
+        mkfs.ext4 -F -L BOOT "$part_boot"
+    else
+        part_boot="${parts[0]}"
+        part_root="${parts[1]}"
+        sgdisk -n 1:0:+1G -t 1:ef00 -c 1:EFI "$disk"
+        sgdisk -n 2:0:0   -t 2:8300 -c 2:ROOT "$disk"
+        partprobe "$disk"
+        udevadm settle
+        mkfs.fat -F32 -n EFI "$part_boot"
+    fi
 
     root_dev="$part_root"
     if [[ "$use_luks" == "yes" ]]; then
@@ -579,15 +603,24 @@ Proceed?" 23 66 || exit 0
         mount "$root_dev" /mnt
         mkdir -p /mnt/boot
     fi
-    mount -o fmask=0077,dmask=0077 "$part_efi" /mnt/boot
+    if [[ "$boot_mode" == "uefi" ]]; then
+        mount -o fmask=0077,dmask=0077 "$part_boot" /mnt/boot
+    else
+        mount "$part_boot" /mnt/boot
+    fi
 
     echo "[2/7] Installing base and role packages..."
     log "Running pacstrap"
     local -a pkgs=(
         base "$kernel" linux-firmware
         zram-generator networkmanager wpa_supplicant ca-certificates
-        ufw pacman-contrib zsh sudo nano git curl efibootmgr dosfstools
+        ufw pacman-contrib zsh sudo nano git curl
     )
+    if [[ "$boot_mode" == "uefi" ]]; then
+        pkgs+=(efibootmgr dosfstools)
+    else
+        pkgs+=(grub e2fsprogs)
+    fi
     [[ -n "$ucode_pkg" ]] && pkgs+=("$ucode_pkg")
     [[ ${#gpu_pkgs[@]} -gt 0 ]] && pkgs+=("${gpu_pkgs[@]}")
     [[ "$use_luks" == "yes" ]] && pkgs+=(cryptsetup)
@@ -649,6 +682,7 @@ Proceed?" 23 66 || exit 0
 
     mkdir -p /mnt/etc/novaarch
     cat >/mnt/etc/novaarch/profiles.conf <<PROF
+NOVAARCH_BOOT_MODE="${boot_mode}"
 NOVAARCH_KERNEL="${kernel}"
 NOVAARCH_FS="${fs}"
 NOVAARCH_DE="${de}"
@@ -656,6 +690,8 @@ NOVAARCH_INSTALLED_ROLES=(${selected_roles[*]})
 PROF
 
     arch-chroot /mnt env \
+        BOOT_MODE="$boot_mode" \
+        DISK="$disk" \
         HOSTNAME="$hostname" \
         USERNAME="$username" \
         TIMEZONE="$timezone" \
@@ -695,7 +731,10 @@ case ":$PATH:" in
 esac
 ZSHENV
 
-systemctl enable NetworkManager paccache.timer ufw systemd-boot-update.service
+systemctl enable NetworkManager paccache.timer ufw
+if [[ "$BOOT_MODE" == "uefi" ]]; then
+    systemctl enable systemd-boot-update.service
+fi
 if [[ "$DE" == "hyprland" ]]; then
     systemctl enable bluetooth.service 2>/dev/null || true
 fi
@@ -724,15 +763,18 @@ NVENV
 fi
 
 ROOT_UUID=$(blkid -s UUID -o value "$PART_ROOT")
+KERNEL_EXTRA_OPTS=""
 if [[ "$USE_LUKS" == "yes" ]]; then
     if grep -Eq '^HOOKS=.*\bsystemd\b' /etc/mkinitcpio.conf; then
         grep -Eq '^HOOKS=.*\bsd-encrypt\b' /etc/mkinitcpio.conf || \
             sed -i 's/\bfilesystems\b/sd-encrypt filesystems/' /etc/mkinitcpio.conf
-        BOOT_OPTS="rd.luks.name=${ROOT_UUID}=cryptroot root=/dev/mapper/cryptroot rw"
+        KERNEL_EXTRA_OPTS="rd.luks.name=${ROOT_UUID}=cryptroot"
+        BOOT_OPTS="${KERNEL_EXTRA_OPTS} root=/dev/mapper/cryptroot rw"
     else
         grep -Eq '^HOOKS=.*\bencrypt\b' /etc/mkinitcpio.conf || \
             sed -i 's/\bfilesystems\b/encrypt filesystems/' /etc/mkinitcpio.conf
-        BOOT_OPTS="cryptdevice=UUID=${ROOT_UUID}:cryptroot root=/dev/mapper/cryptroot rw"
+        KERNEL_EXTRA_OPTS="cryptdevice=UUID=${ROOT_UUID}:cryptroot"
+        BOOT_OPTS="${KERNEL_EXTRA_OPTS} root=/dev/mapper/cryptroot rw"
     fi
 else
     BOOT_OPTS="root=UUID=${ROOT_UUID} rw"
@@ -742,35 +784,53 @@ if [[ "$FS" == "btrfs" ]]; then
     BOOT_OPTS+=" rootflags=subvol=@"
 fi
 if [[ "$HAS_NVIDIA" == "yes" ]]; then
+    KERNEL_EXTRA_OPTS="${KERNEL_EXTRA_OPTS:+${KERNEL_EXTRA_OPTS} }nvidia_drm.modeset=1 nvidia_drm.fbdev=1"
     BOOT_OPTS+=" nvidia_drm.modeset=1 nvidia_drm.fbdev=1"
 fi
 if [[ " $ROLES " == *" hardening "* ]]; then
+    KERNEL_EXTRA_OPTS="${KERNEL_EXTRA_OPTS:+${KERNEL_EXTRA_OPTS} }apparmor=1 security=apparmor lsm=landlock,lockdown,yama,integrity,apparmor,bpf"
     BOOT_OPTS+=" apparmor=1 security=apparmor lsm=landlock,lockdown,yama,integrity,apparmor,bpf"
 fi
 
 mkinitcpio -P
-bootctl install
 
-cat >/boot/loader/loader.conf <<'LOADER'
+if [[ "$BOOT_MODE" == "uefi" ]]; then
+    bootctl install
+
+    cat >/boot/loader/loader.conf <<'LOADER'
 default novaarch.conf
 timeout 3
 console-mode max
 editor no
 LOADER
 
-cat >/boot/loader/entries/novaarch.conf <<ENTRY
+    cat >/boot/loader/entries/novaarch.conf <<ENTRY
 title   Nova Arch
 linux   /vmlinuz-${KERNEL}
 initrd  /initramfs-${KERNEL}.img
 options ${BOOT_OPTS}
 ENTRY
 
-cat >/boot/loader/entries/novaarch-fallback.conf <<ENTRY
+    cat >/boot/loader/entries/novaarch-fallback.conf <<ENTRY
 title   Nova Arch (fallback)
 linux   /vmlinuz-${KERNEL}
 initrd  /initramfs-${KERNEL}-fallback.img
 options ${BOOT_OPTS}
 ENTRY
+else
+    if grep -q '^GRUB_TIMEOUT=' /etc/default/grub; then
+        sed -i 's/^GRUB_TIMEOUT=.*/GRUB_TIMEOUT=3/' /etc/default/grub
+    else
+        printf 'GRUB_TIMEOUT=3\n' >>/etc/default/grub
+    fi
+    if grep -q '^GRUB_CMDLINE_LINUX=' /etc/default/grub; then
+        sed -i "s|^GRUB_CMDLINE_LINUX=.*|GRUB_CMDLINE_LINUX=\"${KERNEL_EXTRA_OPTS}\"|" /etc/default/grub
+    else
+        printf 'GRUB_CMDLINE_LINUX="%s"\n' "$KERNEL_EXTRA_OPTS" >>/etc/default/grub
+    fi
+    grub-install --target=i386-pc --recheck "$DISK"
+    grub-mkconfig -o /boot/grub/grub.cfg
+fi
 
 if [[ "$FS" == "btrfs" ]]; then
     if [[ "$SNAP_LIMIT" == "unlimited" ]]; then

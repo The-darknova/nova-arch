@@ -84,7 +84,7 @@ mapfile -t pkg_lines < <(grep -Ev '^\s*(#|$)' packages.x86_64)
 dupes=$(printf '%s\n' "${pkg_lines[@]}" | sort | uniq -d)
 assert_eq "no duplicate packages in packages.x86_64" "" "$dupes"
 
-for req in gptfdisk dialog arch-install-scripts networkmanager curl cryptsetup btrfs-progs mkinitcpio-archiso \
+for req in gptfdisk dialog arch-install-scripts networkmanager curl cryptsetup btrfs-progs mkinitcpio-archiso syslinux \
     tmux openssh testdisk ddrescue nvme-cli smartmontools wireguard-tools nmap; do
     assert_true "packages.x86_64 includes $req" grep -qx "$req" packages.x86_64
 done
@@ -98,8 +98,14 @@ done
 assert_true "autologin.conf exists with --autologin root" grep -q -- '--autologin root' airootfs/etc/systemd/system/getty@tty1.service.d/autologin.conf
 assert_eq "NetworkManager symlink target" "/usr/lib/systemd/system/NetworkManager.service" "$(readlink airootfs/etc/systemd/system/multi-user.target.wants/NetworkManager.service)"
 assert_eq "systemd-timesyncd symlink target" "/usr/lib/systemd/system/systemd-timesyncd.service" "$(readlink airootfs/etc/systemd/system/sysinit.target.wants/systemd-timesyncd.service)"
-assert_true "profiledef.sh uses uefi.systemd-boot bootmode" grep -qF "bootmodes=('uefi.systemd-boot')" profiledef.sh
+assert_true "profiledef.sh uses bios.syslinux bootmode" grep -qF "bios.syslinux" profiledef.sh
+assert_true "profiledef.sh uses uefi.systemd-boot bootmode" grep -qF "uefi.systemd-boot" profiledef.sh
+assert_true "syslinux/syslinux.cfg exists" test -f syslinux/syslinux.cfg
+assert_true "syslinux/syslinux-linux.cfg uses archisosearchuuid=%ARCHISO_UUID%" grep -q 'archisosearchuuid=%ARCHISO_UUID%' syslinux/syslinux-linux.cfg
 assert_true "efiboot entry uses archisosearchuuid=%ARCHISO_UUID%" grep -q 'archisosearchuuid=%ARCHISO_UUID%' efiboot/loader/entries/01-novaarch-x86_64-linux.conf
+assert_false "linux.preset does not set ALL_config" grep -qE '^\s*ALL_config=' airootfs/etc/mkinitcpio.d/linux.preset
+assert_false "linux.preset does not set archiso_config" grep -qE '^\s*archiso_config=' airootfs/etc/mkinitcpio.d/linux.preset
+assert_true "archiso.conf defines archiso hook" grep -qE '^HOOKS=.*\barchiso\b' airootfs/etc/mkinitcpio.conf.d/archiso.conf
 
 echo "=== 5. Static regression checks ==="
 assert_false "no obsolete nvidia-dkms" grep -qE '\bnvidia-dkms\b' airootfs/root/install.sh
@@ -114,6 +120,8 @@ assert_true "uses single-quoted CHROOT_EOF" grep -q "<<'CHROOT_EOF'" airootfs/ro
 assert_true "sets AppArmor LSM boot param" grep -q 'lsm=landlock,lockdown,yama,integrity,apparmor,bpf' airootfs/root/install.sh
 assert_true "hardening sysctl uses VPN-safe rp_filter = 2" grep -q 'net.ipv4.conf.all.rp_filter = 2' airootfs/etc/novaarch/roles.sh
 assert_true "hardening sysctl uses debugger-safe ptrace_scope = 1" grep -q 'kernel.yama.ptrace_scope = 1' airootfs/etc/novaarch/roles.sh
+assert_true "install.sh supports BIOS grub-install" grep -qF 'grub-install --target=i386-pc' airootfs/root/install.sh
+assert_true "install.sh creates GPT BIOS boot partition (ef02)" grep -qF -- '-t 1:ef02' airootfs/root/install.sh
 
 echo "=== 6. Unit tests for roles.sh ==="
 # shellcheck source=../airootfs/etc/novaarch/roles.sh
@@ -199,10 +207,14 @@ assert_false "ssh_pubkey bad github user rejected" validate_ssh_pubkey "github:b
 # shellcheck disable=SC2016
 assert_false "ssh_pubkey command sub rejected" validate_ssh_pubkey '$(id)'
 
+assert_eq "detect_boot_mode existing dir -> uefi" "uefi" "$(detect_boot_mode /tmp)"
+assert_eq "detect_boot_mode missing dir -> bios" "bios" "$(detect_boot_mode /nonexistent-efi-dir-$$)"
 assert_eq "partition_paths /dev/sda" $'/dev/sda1\n/dev/sda2' "$(partition_paths /dev/sda)"
 assert_eq "partition_paths /dev/nvme0n1" $'/dev/nvme0n1p1\n/dev/nvme0n1p2' "$(partition_paths /dev/nvme0n1)"
 assert_eq "partition_paths /dev/mmcblk0" $'/dev/mmcblk0p1\n/dev/mmcblk0p2' "$(partition_paths /dev/mmcblk0)"
 assert_eq "partition_paths /dev/loop0" $'/dev/loop0p1\n/dev/loop0p2' "$(partition_paths /dev/loop0)"
+assert_eq "partition_paths /dev/sda bios" $'/dev/sda1\n/dev/sda2\n/dev/sda3' "$(partition_paths /dev/sda bios)"
+assert_eq "partition_paths /dev/nvme0n1 bios" $'/dev/nvme0n1p1\n/dev/nvme0n1p2\n/dev/nvme0n1p3' "$(partition_paths /dev/nvme0n1 bios)"
 
 assert_eq "gpu AMD" $'mesa vulkan-radeon\nno' "$(detect_gpu_packages linux 'VGA compatible controller: AMD Radeon RX')"
 assert_eq "gpu Intel" $'mesa vulkan-intel intel-media-driver\nno' "$(detect_gpu_packages linux 'VGA compatible controller: Intel Iris Xe')"
