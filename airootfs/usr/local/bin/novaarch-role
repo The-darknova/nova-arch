@@ -1,0 +1,241 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Post-install role profile manager for Nova Arch.
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROLES_LIB=""
+for candidate in \
+    "${SCRIPT_DIR}/../../../etc/novaarch/roles.sh" \
+    "/etc/novaarch/roles.sh"; do
+    if [[ -f "$candidate" ]]; then
+        ROLES_LIB="$candidate"
+        break
+    fi
+done
+
+if [[ -z "$ROLES_LIB" ]]; then
+    printf 'Error: roles.sh not found.\n' >&2
+    exit 1
+fi
+
+# shellcheck source=../../etc/novaarch/roles.sh
+source "$ROLES_LIB"
+
+PROFILES_CONF="/etc/novaarch/profiles.conf"
+
+usage() {
+    cat <<'EOF'
+Usage: novaarch-role <command> [options]
+
+Commands:
+  list                         List available role profiles and install status
+  show <role>                  Show packages for a role (with detected GPU)
+  install [--user <u>] <r...>  Install and configure one or more roles
+  sync [--user <u>]            Reconcile all roles listed in profiles.conf
+  -h, --help                   Show this help message
+EOF
+}
+
+load_installed_roles() {
+    NOVAARCH_INSTALLED_ROLES=()
+    if [[ -f "$PROFILES_CONF" ]]; then
+        local line raw
+        while IFS= read -r line; do
+            if [[ "$line" =~ ^NOVAARCH_INSTALLED_ROLES=\((.*)\)$ ]]; then
+                raw="${BASH_REMATCH[1]}"
+                raw="${raw//\"/}"
+                read -r -a NOVAARCH_INSTALLED_ROLES <<<"$raw"
+                break
+            fi
+        done <"$PROFILES_CONF"
+    fi
+}
+
+is_installed_role() {
+    local target="$1"
+    local r
+    for r in "${NOVAARCH_INSTALLED_ROLES[@]}"; do
+        [[ "$r" == "$target" ]] && return 0
+    done
+    return 1
+}
+
+save_installed_roles() {
+    local -a merged=()
+    local line
+    mkdir -p "$(dirname "$PROFILES_CONF")"
+    if [[ ${#NOVAARCH_INSTALLED_ROLES[@]} -gt 0 ]]; then
+        mapfile -t merged < <(printf '%s\n' "${NOVAARCH_INSTALLED_ROLES[@]}" | sort -u)
+    fi
+    if [[ -f "$PROFILES_CONF" ]]; then
+        grep -v '^NOVAARCH_INSTALLED_ROLES=' "$PROFILES_CONF" >"${PROFILES_CONF}.tmp" || true
+    else
+        : >"${PROFILES_CONF}.tmp"
+    fi
+    printf 'NOVAARCH_INSTALLED_ROLES=(%s)\n' "${merged[*]}" >>"${PROFILES_CONF}.tmp"
+    mv "${PROFILES_CONF}.tmp" "$PROFILES_CONF"
+}
+
+detect_invoking_user() {
+    if [[ -n "${SUDO_USER:-}" && "$SUDO_USER" != "root" ]]; then
+        printf '%s\n' "$SUDO_USER"
+    elif [[ -n "${PKEXEC_UID:-}" && "$PKEXEC_UID" != "0" ]]; then
+        id -nu "$PKEXEC_UID" 2>/dev/null || true
+    else
+        printf '\n'
+    fi
+}
+
+ensure_apparmor_boot_params() {
+    local lsm_params="apparmor=1 security=apparmor lsm=landlock,lockdown,yama,integrity,apparmor,bpf"
+    local entry
+    for entry in /boot/loader/entries/novaarch*.conf; do
+        [[ -f "$entry" ]] || continue
+        if ! grep -q 'apparmor=1' "$entry"; then
+            sed -i "/^options / s|$| ${lsm_params}|" "$entry"
+            printf 'Updated boot entry with AppArmor LSM params: %s\n' "$entry"
+        fi
+    done
+}
+
+current_gpu_vendors() {
+    if command -v lspci >/dev/null 2>&1; then
+        detect_gpu_vendors "$(lspci | grep -iE 'vga|3d' || true)"
+    else
+        printf '\n'
+    fi
+}
+
+cmd_list() {
+    load_installed_roles
+    local r status
+    for r in "${NOVAARCH_ROLES[@]}"; do
+        if is_installed_role "$r"; then
+            status="[installed]"
+        else
+            status="[available]"
+        fi
+        printf '%-11s %-12s %s\n' "$r" "$status" "$(role_description "$r")"
+    done
+}
+
+cmd_show() {
+    local role="${1:-}"
+    if [[ -z "$role" ]] || ! role_exists "$role"; then
+        printf 'Error: unknown role "%s". Run: novaarch-role list\n' "$role" >&2
+        exit 1
+    fi
+    local gpu_vendors
+    gpu_vendors=$(current_gpu_vendors)
+    printf 'Role: %s\n' "$role"
+    printf 'Description: %s\n' "$(role_description "$role")"
+    printf 'Detected GPUs: %s\n' "${gpu_vendors:-none}"
+    printf 'Packages:\n'
+    role_packages "$role" "$gpu_vendors" | sed 's/^/  /'
+}
+
+cmd_install() {
+    local target_user=""
+    local -a roles=()
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --user)
+                shift
+                target_user="${1:-}"
+                ;;
+            *)
+                roles+=("$1")
+                ;;
+        esac
+        shift
+    done
+
+    if [[ ${#roles[@]} -eq 0 ]]; then
+        usage >&2
+        exit 1
+    fi
+
+    if [[ "$EUID" -ne 0 ]]; then
+        printf 'Error: run as root (e.g. pkexec novaarch-role install ...).\n' >&2
+        exit 1
+    fi
+
+    local r
+    for r in "${roles[@]}"; do
+        if ! role_exists "$r"; then
+            printf 'Error: unknown role "%s". Run: novaarch-role list\n' "$r" >&2
+            exit 1
+        fi
+    done
+
+    [[ -z "$target_user" ]] && target_user=$(detect_invoking_user)
+
+    local gpu_vendors
+    gpu_vendors=$(current_gpu_vendors)
+
+    local -a pkgs=()
+    mapfile -t pkgs < <(resolve_roles_packages "$gpu_vendors" "${roles[@]}")
+    if [[ ${#pkgs[@]} -gt 0 ]]; then
+        pacman -S --needed --noconfirm "${pkgs[@]}"
+    fi
+
+    load_installed_roles
+    for r in "${roles[@]}"; do
+        apply_role_config "$r" "$target_user" "$gpu_vendors"
+        if [[ "$r" == "hardening" ]]; then
+            ensure_apparmor_boot_params
+        fi
+        if ! is_installed_role "$r"; then
+            NOVAARCH_INSTALLED_ROLES+=("$r")
+        fi
+    done
+    save_installed_roles
+
+    printf 'Installed and configured roles: %s\n' "${roles[*]}"
+    if [[ " ${roles[*]} " == *" hardening "* ]]; then
+        printf 'Reboot to activate AppArmor LSM if it was newly added to boot entries.\n'
+    fi
+}
+
+cmd_sync() {
+    load_installed_roles
+    if [[ ${#NOVAARCH_INSTALLED_ROLES[@]} -eq 0 ]]; then
+        printf 'No roles recorded in %s.\n' "$PROFILES_CONF"
+        return 0
+    fi
+    cmd_install "$@" "${NOVAARCH_INSTALLED_ROLES[@]}"
+}
+
+main() {
+    local cmd="${1:-}"
+    case "$cmd" in
+        list)
+            cmd_list
+            ;;
+        show)
+            shift
+            cmd_show "$@"
+            ;;
+        install)
+            shift
+            cmd_install "$@"
+            ;;
+        sync)
+            shift
+            cmd_sync "$@"
+            ;;
+        -h|--help|"")
+            usage
+            ;;
+        *)
+            printf 'Error: unknown command "%s"\n' "$cmd" >&2
+            usage >&2
+            exit 1
+            ;;
+    esac
+}
+
+if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
+    main "$@"
+fi

@@ -49,3 +49,12 @@ nmcli device status
 nmcli dev wifi list
 nmcli con up "<connection-name>"
 ```
+
+## Roles, Snapshots & Security
+```bash
+novaarch-role list
+pkexec novaarch-role install devops ai-ml
+novaarch-snapshot list
+pkexec novaarch-snapshot create "pre-change"
+novaarch-security status
+```

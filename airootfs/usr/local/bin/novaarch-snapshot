@@ -1,0 +1,146 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Btrfs Snapper snapshot and atomic rollback helper for Nova Arch.
+# Works both on an installed system and from the live rescue ISO (via --device).
+
+MOUNT_DIR=""
+
+usage() {
+    cat <<'EOF'
+Usage: novaarch-snapshot <command> [options]
+
+Commands:
+  list                                 List root Snapper snapshots
+  create <description>                 Create a manual root snapshot
+  rollback <id> [--device <dev>] [--yes]
+                                       Roll back @ subvolume to snapshot <id>
+  -h, --help                           Show this help message
+EOF
+}
+
+cleanup() {
+    if [[ -n "$MOUNT_DIR" && -d "$MOUNT_DIR" ]]; then
+        if mountpoint -q "$MOUNT_DIR" 2>/dev/null; then
+            umount "$MOUNT_DIR" 2>/dev/null || true
+        fi
+        rmdir "$MOUNT_DIR" 2>/dev/null || true
+    fi
+}
+
+cmd_list() {
+    snapper -c root list
+}
+
+cmd_create() {
+    local desc="${1:-}"
+    if [[ -z "$desc" ]]; then
+        printf 'Error: description is required.\n' >&2
+        exit 1
+    fi
+    if [[ "$EUID" -ne 0 ]]; then
+        printf 'Error: run as root.\n' >&2
+        exit 1
+    fi
+    snapper -c root create --description "$desc"
+}
+
+cmd_rollback() {
+    local snap_id=""
+    local btrfs_dev=""
+    local assume_yes="no"
+
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --device)
+                shift
+                btrfs_dev="${1:-}"
+                ;;
+            --yes)
+                assume_yes="yes"
+                ;;
+            *)
+                if [[ -z "$snap_id" ]]; then
+                    snap_id="$1"
+                else
+                    printf 'Error: unexpected argument "%s"\n' "$1" >&2
+                    exit 1
+                fi
+                ;;
+        esac
+        shift
+    done
+
+    if [[ ! "$snap_id" =~ ^[0-9]+$ ]]; then
+        printf 'Error: snapshot id must be numeric.\n' >&2
+        exit 1
+    fi
+    if [[ "$EUID" -ne 0 ]]; then
+        printf 'Error: run as root.\n' >&2
+        exit 1
+    fi
+
+    if [[ -z "$btrfs_dev" ]]; then
+        local root_src
+        root_src=$(findmnt -no SOURCE / 2>/dev/null || true)
+        btrfs_dev="${root_src%%\[*}"
+    fi
+    if [[ -z "$btrfs_dev" || ! -b "$btrfs_dev" ]]; then
+        printf 'Error: could not resolve Btrfs block device. Pass --device <dev>.\n' >&2
+        exit 1
+    fi
+
+    if [[ "$assume_yes" != "yes" ]]; then
+        printf 'This will replace subvolume @ on %s with @snapshots/%s/snapshot.\n' "$btrfs_dev" "$snap_id"
+        read -r -p "Continue? [y/N] " reply
+        [[ "$reply" =~ ^[Yy]$ ]] || { printf 'Aborted.\n'; exit 0; }
+    fi
+
+    trap cleanup EXIT
+    MOUNT_DIR=$(mktemp -d /tmp/novaarch-btrfs.XXXXXX)
+    mount -o subvolid=5 "$btrfs_dev" "$MOUNT_DIR"
+
+    local target="${MOUNT_DIR}/@snapshots/${snap_id}/snapshot"
+    if [[ ! -d "$target" ]]; then
+        printf 'Error: snapshot not found at @snapshots/%s/snapshot\n' "$snap_id" >&2
+        exit 1
+    fi
+
+    local ts backup_name
+    ts=$(date -u +%Y%m%dT%H%M%SZ)
+    backup_name="@broken-${ts}"
+
+    mv "${MOUNT_DIR}/@" "${MOUNT_DIR}/${backup_name}"
+    btrfs subvolume snapshot "$target" "${MOUNT_DIR}/@"
+    printf 'Rollback complete: old @ saved as %s, restored snapshot #%s.\n' "$backup_name" "$snap_id"
+    printf 'Reboot now to boot into the restored root subvolume.\n'
+}
+
+main() {
+    local cmd="${1:-}"
+    case "$cmd" in
+        list)
+            cmd_list
+            ;;
+        create)
+            shift
+            cmd_create "$@"
+            ;;
+        rollback)
+            shift
+            cmd_rollback "$@"
+            ;;
+        -h|--help|"")
+            usage
+            ;;
+        *)
+            printf 'Error: unknown command "%s"\n' "$cmd" >&2
+            usage >&2
+            exit 1
+            ;;
+    esac
+}
+
+if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
+    main "$@"
+fi

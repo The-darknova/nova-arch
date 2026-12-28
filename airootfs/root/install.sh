@@ -1,12 +1,28 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Minimal Anarchy-style TUI installer for Nova Arch
-# Run inside the live ISO as root: /root/install.sh
+# Minimal Anarchy-style TUI & declarative installer for Nova Arch
+# Interactive:  /root/install.sh
+# Unattended:   /root/install.sh --config <profile.env> [--yes]
 
 TITLE="Nova Arch Installer"
 LOG_FILE="/var/log/novaarch-install.log"
 CLEANUP_ACTIVE=0
+
+INSTALL_SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROLES_LIB=""
+for _roles_candidate in \
+    "${INSTALL_SCRIPT_DIR}/../etc/novaarch/roles.sh" \
+    "/etc/novaarch/roles.sh"; do
+    if [[ -f "$_roles_candidate" ]]; then
+        ROLES_LIB="$_roles_candidate"
+        break
+    fi
+done
+if [[ -n "$ROLES_LIB" ]]; then
+    # shellcheck source=../etc/novaarch/roles.sh
+    source "$ROLES_LIB"
+fi
 
 # --- Pure helper functions (sourceable for unit tests) ---
 
@@ -44,6 +60,17 @@ validate_dotfiles_url() {
     [[ "$url" =~ ^(https?://|git@)[^[:space:]\'\"]+$ ]]
 }
 
+validate_ssh_pubkey() {
+    local key="$1"
+    if [[ -z "$key" ]]; then
+        return 0
+    fi
+    if [[ "$key" =~ ^github:[a-zA-Z0-9-]+$ ]]; then
+        return 0
+    fi
+    [[ "$key" =~ ^(ssh-(ed25519|rsa)|ecdsa-sha2-nistp(256|384|521)|sk-(ssh-ed25519|ecdsa-sha2-nistp256)@openssh\.com)\ [A-Za-z0-9+/=]+([[:space:]].*)?$ ]]
+}
+
 partition_paths() {
     local disk="$1"
     if [[ "$disk" =~ (nvme|mmcblk|loop) ]]; then
@@ -68,7 +95,7 @@ detect_gpu_packages() {
         pkgs+=(vulkan-radeon)
     fi
 
-    if grep -qi 'intel' <<<"$gpu_info"; then
+    if grep -qiE '\bintel\b' <<<"$gpu_info"; then
         if [[ "$has_mesa" == "no" ]]; then
             pkgs+=(mesa)
             has_mesa="yes"
@@ -76,7 +103,7 @@ detect_gpu_packages() {
         pkgs+=(vulkan-intel intel-media-driver)
     fi
 
-    if grep -qi 'nvidia' <<<"$gpu_info"; then
+    if grep -qiE '\bnvidia\b' <<<"$gpu_info"; then
         has_nvidia="yes"
         pkgs+=("${kernel}-headers" nvidia-open-dkms nvidia-utils egl-wayland libva-nvidia-driver)
     fi
@@ -84,14 +111,82 @@ detect_gpu_packages() {
     printf '%s\n%s\n' "${pkgs[*]}" "$has_nvidia"
 }
 
+load_config_file() {
+    local cfg_file="$1"
+    if [[ ! -f "$cfg_file" ]]; then
+        printf 'Error: config file not found: %s\n' "$cfg_file" >&2
+        return 1
+    fi
+
+    local line key val
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        # Strip leading/trailing whitespace
+        line="${line#"${line%%[![:space:]]*}"}"
+        line="${line%"${line##*[![:space:]]}"}"
+        [[ -z "$line" || "$line" == \#* ]] && continue
+
+        if [[ "$line" != *=* ]]; then
+            printf 'Error: malformed config line: %s\n' "$line" >&2
+            return 1
+        fi
+
+        key="${line%%=*}"
+        val="${line#*=}"
+        key="${key%"${key##*[![:space:]]}"}"
+        val="${val#"${val%%[![:space:]]*}"}"
+
+        # Strip matching surrounding quotes without evaluating shell expressions
+        if [[ ${#val} -ge 2 ]]; then
+            if [[ "$val" == \"*\" ]] || [[ "$val" == \'*\' ]]; then
+                val="${val:1:${#val}-2}"
+            fi
+        fi
+
+        case "$key" in
+            DISK)          CFG_DISK="$val" ;;
+            KERNEL)        CFG_KERNEL="$val" ;;
+            FS)            CFG_FS="$val" ;;
+            SNAP_LIMIT)    CFG_SNAP_LIMIT="$val" ;;
+            DE)            CFG_DE="$val" ;;
+            ROLES)         CFG_ROLES="$val" ;;
+            HOSTNAME)      CFG_HOSTNAME="$val" ;;
+            USERNAME)      CFG_USERNAME="$val" ;;
+            USER_PASS)     CFG_USER_PASS="$val" ;;
+            TIMEZONE)      CFG_TIMEZONE="$val" ;;
+            KEYMAP)        CFG_KEYMAP="$val" ;;
+            DOTFILES_REPO) CFG_DOTFILES_REPO="$val" ;;
+            USE_LUKS)      CFG_USE_LUKS="$val" ;;
+            LUKS_PASS)     CFG_LUKS_PASS="$val" ;;
+            INSTALL_YAY)   CFG_INSTALL_YAY="$val" ;;
+            INSTALL_FLEA)  CFG_INSTALL_FLEA="$val" ;;
+            SSH_PUBKEY)    CFG_SSH_PUBKEY="$val" ;;
+            *)
+                printf 'Error: unknown config key: %s\n' "$key" >&2
+                return 1
+                ;;
+        esac
+    done <"$cfg_file"
+}
+
 # --- Runtime helpers ---
+
+usage() {
+    cat <<'EOF'
+Usage: install.sh [options]
+
+Options:
+  --config <file>   Run unattended declarative install from KEY=VALUE config file
+  --yes             Skip final wipe confirmation prompt (with --config)
+  -h, --help        Show this help message
+EOF
+}
 
 log() {
     printf '[%s] %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" >>"$LOG_FILE"
 }
 
 die() {
-    if command -v dialog >/dev/null 2>&1; then
+    if [[ "${NON_INTERACTIVE:-0}" -eq 0 ]] && command -v dialog >/dev/null 2>&1; then
         dialog --title "Error" --msgbox "$1" 10 60
     else
         printf 'Error: %s\n' "$1" >&2
@@ -151,13 +246,20 @@ preflight_checks() {
         die "Please run this installer as root."
     fi
 
-    local -a required_cmds=(dialog sgdisk pacstrap genfstab arch-chroot curl blkid lsblk partprobe udevadm)
+    local -a required_cmds=(sgdisk pacstrap genfstab arch-chroot curl blkid lsblk partprobe udevadm)
+    if [[ "$NON_INTERACTIVE" -eq 0 ]]; then
+        required_cmds+=(dialog)
+    fi
     local cmd
     for cmd in "${required_cmds[@]}"; do
         if ! command -v "$cmd" >/dev/null 2>&1; then
             die "Required command not found: $cmd"
         fi
     done
+
+    if [[ -z "$ROLES_LIB" ]]; then
+        die "Role library roles.sh not found."
+    fi
 
     if [[ ! -d /sys/firmware/efi/efivars ]]; then
         die "UEFI mode not detected. This installer targets UEFI systems."
@@ -171,109 +273,222 @@ preflight_checks() {
 }
 
 main() {
+    local config_file=""
+    local assume_yes="no"
+    NON_INTERACTIVE=0
+
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --config)
+                shift
+                config_file="${1:-}"
+                NON_INTERACTIVE=1
+                ;;
+            --yes)
+                assume_yes="yes"
+                ;;
+            -h|--help)
+                usage
+                exit 0
+                ;;
+            *)
+                printf 'Error: unknown option "%s"\n' "$1" >&2
+                usage >&2
+                exit 1
+                ;;
+        esac
+        shift
+    done
+
     : >"$LOG_FILE"
     trap cleanup EXIT
 
     preflight_checks
 
-    # 1. Select target disk
-    local -a disks=()
-    local line dev size model
-    while IFS= read -r line; do
-        dev=$(awk '{print $1}' <<<"$line")
-        size=$(awk '{print $2}' <<<"$line")
-        model=$(cut -d' ' -f3- <<<"$line")
-        disks+=("/dev/$dev" "$size ${model:-Disk}")
-    done < <(lsblk -dno NAME,SIZE,MODEL | grep -Ev '^(loop|sr|rom|ram)')
-
-    [[ ${#disks[@]} -gt 0 ]] || die "No suitable disks found."
-
     local disk kernel fs snap_limit de hostname username user_pass timezone keymap dotfiles_repo
-    local use_luks luks_pass install_yay install_flea
+    local use_luks luks_pass install_yay install_flea ssh_pubkey roles_raw
+    local -a selected_roles=()
 
-    disk=$(dialog --stdout --title "$TITLE" --menu "Select target disk (WILL BE WIPED):" 15 65 6 "${disks[@]}") || exit 0
+    if [[ -n "$config_file" ]]; then
+        CFG_DISK=""
+        CFG_KERNEL="linux"
+        CFG_FS="btrfs"
+        CFG_SNAP_LIMIT="5"
+        CFG_DE="hyprland"
+        CFG_ROLES="base-tech hardening"
+        CFG_HOSTNAME="novaarch"
+        CFG_USERNAME="user"
+        CFG_USER_PASS=""
+        CFG_TIMEZONE="UTC"
+        CFG_KEYMAP="us"
+        CFG_DOTFILES_REPO=""
+        CFG_USE_LUKS="no"
+        CFG_LUKS_PASS=""
+        CFG_INSTALL_YAY="no"
+        CFG_INSTALL_FLEA="no"
+        CFG_SSH_PUBKEY=""
 
-    # 2. Kernel choice
-    kernel=$(dialog --stdout --title "$TITLE" --menu "Select kernel:" 12 52 4 \
-        "linux"     "Standard Arch kernel" \
-        "linux-lts" "Long-Term Support (stable)" \
-        "linux-zen" "Desktop-tuned low-latency kernel") || exit 0
+        load_config_file "$config_file" || die "Failed to load config file: $config_file"
 
-    # 3. Filesystem choice
-    fs=$(dialog --stdout --title "$TITLE" --menu "Select root filesystem:" 12 52 3 \
-        "ext4"  "Simple, fast, reliable" \
-        "btrfs" "Subvolumes, snapshots & zstd compression") || exit 0
+        disk="$CFG_DISK"
+        kernel="$CFG_KERNEL"
+        fs="$CFG_FS"
+        snap_limit="$CFG_SNAP_LIMIT"
+        de="$CFG_DE"
+        roles_raw="$CFG_ROLES"
+        hostname="$CFG_HOSTNAME"
+        username="$CFG_USERNAME"
+        user_pass="$CFG_USER_PASS"
+        timezone="$CFG_TIMEZONE"
+        keymap="$CFG_KEYMAP"
+        dotfiles_repo="$CFG_DOTFILES_REPO"
+        use_luks="$CFG_USE_LUKS"
+        luks_pass="$CFG_LUKS_PASS"
+        install_yay="$CFG_INSTALL_YAY"
+        install_flea="$CFG_INSTALL_FLEA"
+        ssh_pubkey="$CFG_SSH_PUBKEY"
 
-    snap_limit="5"
-    if [[ "$fs" == "btrfs" ]]; then
-        snap_limit=$(dialog --stdout --title "$TITLE" --menu "Select snapshot retention limit (old snapshots kept):" 13 60 4 \
-            "5"         "Default (keep 5 old snapshots)" \
-            "3"         "Minimal (keep 3 old snapshots)" \
-            "7"         "Weekly-style (keep 7 old snapshots)" \
-            "unlimited" "Keep all snapshots (watch disk space)") || exit 0
-    fi
-
-    # 4. Desktop / WM preset
-    de=$(dialog --stdout --title "$TITLE" --menu "Select environment preset:" 11 60 2 \
-        "hyprland" "Minimal Hyprland (greetd + tuigreet login)" \
-        "none"     "Minimal TTY only") || exit 0
-
-    # 5. Hostname, user, password, locale, keymap, dotfiles & options
-    hostname=$(prompt_validated \
-        "Enter hostname:" \
-        "novaarch" \
-        validate_hostname \
-        "Use 1-63 alphanumeric chars or hyphens (no leading/trailing hyphen).")
-
-    username=$(prompt_validated \
-        "Enter username:" \
-        "user" \
-        validate_username \
-        "Use lowercase letters, digits, '_' or '-' (not root/greeter/nobody).")
-
-    user_pass=$(prompt_password_confirmed "password for $username (also used for root)")
-
-    timezone=$(prompt_validated \
-        "Enter timezone (e.g. UTC, Africa/Lome, America/New_York):" \
-        "UTC" \
-        validate_timezone \
-        "Timezone not found in /usr/share/zoneinfo/.")
-
-    keymap=$(prompt_validated \
-        "Enter console/keyboard layout (e.g. us, fr, de):" \
-        "us" \
-        validate_keymap \
-        "Enter a valid keymap name (letters, digits, '_', '-', '.', '/').")
-
-    dotfiles_repo=$(prompt_validated \
-        "Git dotfiles repo URL (optional, blank to skip):" \
-        "https://github.com/The-darknova/my-arch-dotfiles.git" \
-        validate_dotfiles_url \
-        "Enter a valid https://, http://, or git@ URL, or leave blank.")
-
-    if dialog --title "$TITLE" --yesno "Enable full-disk LUKS2 encryption on the root partition?" 8 60; then
-        use_luks="yes"
-        luks_pass=$(prompt_password_confirmed "LUKS2 encryption passphrase")
-    else
-        use_luks="no"
-        luks_pass=""
-    fi
-
-    if dialog --title "$TITLE" --yesno "Bootstrap 'yay-bin' AUR helper on install?" 8 55; then
-        install_yay="yes"
-    else
-        install_yay="no"
-    fi
-
-    install_flea="no"
-    if [[ "$de" == "hyprland" ]]; then
-        if dialog --title "$TITLE" --yesno "Install Flea file manager from GitHub (optional)?" 8 55; then
-            install_flea="yes"
+        [[ -b "$disk" ]] || die "Invalid DISK block device: $disk"
+        [[ "$kernel" =~ ^(linux|linux-lts|linux-zen)$ ]] || die "Invalid KERNEL: $kernel"
+        [[ "$fs" =~ ^(ext4|btrfs)$ ]] || die "Invalid FS: $fs"
+        [[ "$de" =~ ^(hyprland|none)$ ]] || die "Invalid DE: $de"
+        [[ "$use_luks" =~ ^(yes|no)$ ]] || die "Invalid USE_LUKS: $use_luks"
+        [[ "$install_yay" =~ ^(yes|no)$ ]] || die "Invalid INSTALL_YAY: $install_yay"
+        [[ "$install_flea" =~ ^(yes|no)$ ]] || die "Invalid INSTALL_FLEA: $install_flea"
+        validate_hostname "$hostname" || die "Invalid HOSTNAME: $hostname"
+        validate_username "$username" || die "Invalid USERNAME: $username"
+        [[ -n "$user_pass" ]] || die "USER_PASS must not be empty."
+        validate_timezone "$timezone" || die "Invalid TIMEZONE: $timezone"
+        validate_keymap "$keymap" || die "Invalid KEYMAP: $keymap"
+        validate_dotfiles_url "$dotfiles_repo" || die "Invalid DOTFILES_REPO: $dotfiles_repo"
+        validate_ssh_pubkey "$ssh_pubkey" || die "Invalid SSH_PUBKEY format."
+        validate_roles "$roles_raw" || die "Invalid ROLES: $roles_raw"
+        if [[ "$use_luks" == "yes" && -z "$luks_pass" ]]; then
+            die "LUKS_PASS must not be empty when USE_LUKS=yes."
         fi
-    fi
+        read -r -a selected_roles <<<"${roles_raw//,/ }"
 
-    # 6. Final confirmation
-    dialog --title "Confirm Wipe" --yesno \
+        if [[ "$assume_yes" != "yes" ]]; then
+            printf 'Unattended install will ERASE ALL DATA on %s.\n' "$disk"
+            printf 'Host=%s User=%s Kernel=%s FS=%s LUKS=%s DE=%s Roles=[%s]\n' \
+                "$hostname" "$username" "$kernel" "$fs" "$use_luks" "$de" "${selected_roles[*]}"
+            read -r -p "Proceed? [y/N] " reply
+            [[ "$reply" =~ ^[Yy]$ ]] || exit 0
+        fi
+    else
+        # 1. Select target disk
+        local -a disks=()
+        local line dev size model
+        while IFS= read -r line; do
+            dev=$(awk '{print $1}' <<<"$line")
+            size=$(awk '{print $2}' <<<"$line")
+            model=$(cut -d' ' -f3- <<<"$line")
+            disks+=("/dev/$dev" "$size ${model:-Disk}")
+        done < <(lsblk -dno NAME,SIZE,MODEL | grep -Ev '^(loop|sr|rom|ram)')
+
+        [[ ${#disks[@]} -gt 0 ]] || die "No suitable disks found."
+
+        disk=$(dialog --stdout --title "$TITLE" --menu "Select target disk (WILL BE WIPED):" 15 65 6 "${disks[@]}") || exit 0
+
+        # 2. Kernel choice
+        kernel=$(dialog --stdout --title "$TITLE" --menu "Select kernel:" 12 52 4 \
+            "linux"     "Standard Arch kernel" \
+            "linux-lts" "Long-Term Support (stable)" \
+            "linux-zen" "Desktop-tuned low-latency kernel") || exit 0
+
+        # 3. Filesystem choice
+        fs=$(dialog --stdout --title "$TITLE" --menu "Select root filesystem:" 12 52 3 \
+            "ext4"  "Simple, fast, reliable" \
+            "btrfs" "Subvolumes, snapshots & zstd compression") || exit 0
+
+        snap_limit="5"
+        if [[ "$fs" == "btrfs" ]]; then
+            snap_limit=$(dialog --stdout --title "$TITLE" --menu "Select snapshot retention limit (old snapshots kept):" 13 60 4 \
+                "5"         "Default (keep 5 old snapshots)" \
+                "3"         "Minimal (keep 3 old snapshots)" \
+                "7"         "Weekly-style (keep 7 old snapshots)" \
+                "unlimited" "Keep all snapshots (watch disk space)") || exit 0
+        fi
+
+        # 4. Desktop / WM preset
+        de=$(dialog --stdout --title "$TITLE" --menu "Select environment preset:" 11 60 2 \
+            "hyprland" "Minimal Hyprland (greetd + tuigreet login)" \
+            "none"     "Minimal TTY only") || exit 0
+
+        # 5. Tech role profiles checklist
+        local -a checklist_items=()
+        local r
+        for r in "${NOVAARCH_ROLES[@]}"; do
+            checklist_items+=("$r" "$(role_description "$r")" "$(role_default_state "$r")")
+        done
+        roles_raw=$(dialog --stdout --title "$TITLE" --checklist \
+            "Select tech role profiles (Space to toggle):" 18 78 8 \
+            "${checklist_items[@]}") || exit 0
+        roles_raw="${roles_raw//\"/}"
+        read -r -a selected_roles <<<"$roles_raw"
+
+        # 6. Hostname, user, password, locale, keymap, SSH key, dotfiles & options
+        hostname=$(prompt_validated \
+            "Enter hostname:" \
+            "novaarch" \
+            validate_hostname \
+            "Use 1-63 alphanumeric chars or hyphens (no leading/trailing hyphen).")
+
+        username=$(prompt_validated \
+            "Enter username:" \
+            "user" \
+            validate_username \
+            "Use lowercase letters, digits, '_' or '-' (not root/greeter/nobody).")
+
+        user_pass=$(prompt_password_confirmed "password for $username (also used for root)")
+
+        timezone=$(prompt_validated \
+            "Enter timezone (e.g. UTC, Africa/Lome, America/New_York):" \
+            "UTC" \
+            validate_timezone \
+            "Timezone not found in /usr/share/zoneinfo/.")
+
+        keymap=$(prompt_validated \
+            "Enter console/keyboard layout (e.g. us, fr, de):" \
+            "us" \
+            validate_keymap \
+            "Enter a valid keymap name (letters, digits, '_', '-', '.', '/').")
+
+        ssh_pubkey=$(prompt_validated \
+            "SSH public key or github:<username> (optional, blank to skip):" \
+            "" \
+            validate_ssh_pubkey \
+            "Provide a valid SSH public key, github:<username>, or leave blank.")
+
+        dotfiles_repo=$(prompt_validated \
+            "Git dotfiles repo URL (optional, blank to skip):" \
+            "https://github.com/The-darknova/my-arch-dotfiles.git" \
+            validate_dotfiles_url \
+            "Enter a valid https://, http://, or git@ URL, or leave blank.")
+
+        if dialog --title "$TITLE" --yesno "Enable full-disk LUKS2 encryption on the root partition?" 8 60; then
+            use_luks="yes"
+            luks_pass=$(prompt_password_confirmed "LUKS2 encryption passphrase")
+        else
+            use_luks="no"
+            luks_pass=""
+        fi
+
+        if dialog --title "$TITLE" --yesno "Bootstrap 'yay-bin' AUR helper on install?" 8 55; then
+            install_yay="yes"
+        else
+            install_yay="no"
+        fi
+
+        install_flea="no"
+        if [[ "$de" == "hyprland" ]]; then
+            if dialog --title "$TITLE" --yesno "Install Flea file manager from GitHub (optional)?" 8 55; then
+                install_flea="yes"
+            fi
+        fi
+
+        # 7. Final confirmation
+        dialog --title "Confirm Wipe" --yesno \
 "Ready to install Nova Arch:
 
 Disk:       $disk (ALL DATA WILL BE ERASED)
@@ -281,17 +496,20 @@ Kernel:     $kernel
 Filesystem: $fs
 Encryption: $use_luks
 Desktop:    $de
+Roles:      ${selected_roles[*]:-none}
 Hostname:   $hostname
 User:       $username (root password matches user)
 Timezone:   $timezone
 Keymap:     $keymap
+SSH Key:    ${ssh_pubkey:+configured}
 AUR (yay):  $install_yay
 Flea FM:    $install_flea
 Dotfiles:   ${dotfiles_repo:-none}
 
-Proceed?" 21 62 || exit 0
+Proceed?" 23 66 || exit 0
+    fi
 
-    log "Starting Nova Arch install on $disk (kernel=$kernel, fs=$fs, luks=$use_luks, de=$de)"
+    log "Starting Nova Arch install on $disk (kernel=$kernel, fs=$fs, luks=$use_luks, de=$de, roles=${selected_roles[*]:-none})"
 
     # Auto-detect CPU microcode
     local ucode_pkg=""
@@ -301,10 +519,11 @@ Proceed?" 21 62 || exit 0
         ucode_pkg="amd-ucode"
     fi
 
-    # Auto-detect GPU packages
-    local gpu_info gpu_result gpu_pkgs_str has_nvidia
+    # Auto-detect GPU vendors and driver packages
+    local gpu_info gpu_vendors gpu_result gpu_pkgs_str has_nvidia
     local -a gpu_pkgs=()
     gpu_info=$(lspci | grep -iE 'vga|3d' || true)
+    gpu_vendors=$(detect_gpu_vendors "$gpu_info")
     gpu_result=$(detect_gpu_packages "$kernel" "$gpu_info")
     gpu_pkgs_str=$(sed -n '1p' <<<"$gpu_result")
     has_nvidia=$(sed -n '2p' <<<"$gpu_result")
@@ -313,6 +532,7 @@ Proceed?" 21 62 || exit 0
     fi
 
     local part_efi part_root root_dev
+    local -a parts=()
     mapfile -t parts < <(partition_paths "$disk")
     part_efi="${parts[0]}"
     part_root="${parts[1]}"
@@ -361,7 +581,7 @@ Proceed?" 21 62 || exit 0
     fi
     mount -o fmask=0077,dmask=0077 "$part_efi" /mnt/boot
 
-    echo "[2/7] Installing base packages..."
+    echo "[2/7] Installing base and role packages..."
     log "Running pacstrap"
     local -a pkgs=(
         base "$kernel" linux-firmware
@@ -378,19 +598,30 @@ Proceed?" 21 62 || exit 0
     fi
     if [[ "$de" == "hyprland" ]]; then
         pkgs+=(
-            hyprland kitty wofi waybar
+            hyprland ghostty kitty wofi waybar
             xdg-desktop-portal-hyprland xdg-desktop-portal-gtk
             hyprpolkitagent qt5-wayland qt6-wayland
-            noto-fonts ttf-jetbrains-mono-nerd
+            noto-fonts ttf-jetbrains-mono-nerd ttf-bitstream-vera-mono-nerd
             greetd greetd-tuigreet fprintd
-            wl-clipboard mako hyprlock hypridle
+            wl-clipboard cliphist hyprpicker mako hyprlock hypridle
             pipewire wireplumber pipewire-pulse pipewire-alsa
             sof-firmware alsa-utils v4l-utils
+            brightnessctl playerctl libnotify zenity jq btop starship
+            pavucontrol bluez bluez-utils blueman xdg-utils
             grim slurp wf-recorder fzf
             network-manager-applet nwg-displays kanshi
         )
     fi
-    pacstrap -K /mnt "${pkgs[@]}"
+    if [[ ${#selected_roles[@]} -gt 0 ]]; then
+        local -a role_pkgs=()
+        mapfile -t role_pkgs < <(resolve_roles_packages "$gpu_vendors" "${selected_roles[@]}")
+        pkgs+=("${role_pkgs[@]}")
+    fi
+
+    # Deduplicate package list
+    local -a unique_pkgs=()
+    mapfile -t unique_pkgs < <(printf '%s\n' "${pkgs[@]}" | sort -u)
+    pacstrap -K /mnt "${unique_pkgs[@]}"
 
     echo "[3/7] Generating fstab..."
     log "Configuring snapper subvolume (if btrfs) and generating fstab"
@@ -403,11 +634,26 @@ Proceed?" 21 62 || exit 0
     fi
     genfstab -U /mnt >>/mnt/etc/fstab
 
-    echo "[4/7] Configuring system..."
+    echo "[4/7] Configuring system and role profiles..."
     log "Configuring target system"
     if [[ -d /etc/novaarch ]]; then
         cp -a /etc/novaarch /mnt/etc/novaarch
     fi
+    mkdir -p /mnt/usr/local/bin
+    local tool
+    for tool in novaarch-role novaarch-snapshot novaarch-security novaarch-hyprland-session; do
+        if [[ -f "/usr/local/bin/${tool}" ]]; then
+            install -m 755 "/usr/local/bin/${tool}" "/mnt/usr/local/bin/${tool}"
+        fi
+    done
+
+    mkdir -p /mnt/etc/novaarch
+    cat >/mnt/etc/novaarch/profiles.conf <<PROF
+NOVAARCH_KERNEL="${kernel}"
+NOVAARCH_FS="${fs}"
+NOVAARCH_DE="${de}"
+NOVAARCH_INSTALLED_ROLES=(${selected_roles[*]})
+PROF
 
     arch-chroot /mnt env \
         HOSTNAME="$hostname" \
@@ -416,9 +662,12 @@ Proceed?" 21 62 || exit 0
         KEYMAP="$keymap" \
         KERNEL="$kernel" \
         FS="$fs" \
+        DE="$de" \
         SNAP_LIMIT="$snap_limit" \
         USE_LUKS="$use_luks" \
         HAS_NVIDIA="$has_nvidia" \
+        GPU_VENDORS="$gpu_vendors" \
+        ROLES="${selected_roles[*]}" \
         PART_ROOT="$part_root" \
         /bin/bash -euo pipefail <<'CHROOT_EOF'
 printf '%s\n' "$HOSTNAME" >/etc/hostname
@@ -430,7 +679,6 @@ locale-gen
 printf 'LANG=en_US.UTF-8\n' >/etc/locale.conf
 printf 'KEYMAP=%s\n' "$KEYMAP" >/etc/vconsole.conf
 
-# Enable readable, faster pacman defaults
 sed -i 's/^#Color/Color/' /etc/pacman.conf
 sed -i 's/^#ParallelDownloads = .*/ParallelDownloads = 5/' /etc/pacman.conf
 
@@ -439,7 +687,18 @@ printf '%%wheel ALL=(ALL:ALL) ALL\n' >/etc/sudoers.d/10-wheel
 chmod 440 /etc/sudoers.d/10-wheel
 visudo -cf /etc/sudoers.d/10-wheel
 
+mkdir -p /etc/zsh
+cat >/etc/zsh/zshenv <<'ZSHENV'
+case ":$PATH:" in
+    *":$HOME/.local/bin:"*) ;;
+    *) export PATH="$HOME/.local/bin:$PATH" ;;
+esac
+ZSHENV
+
 systemctl enable NetworkManager paccache.timer ufw systemd-boot-update.service
+if [[ "$DE" == "hyprland" ]]; then
+    systemctl enable bluetooth.service 2>/dev/null || true
+fi
 
 # Configure UFW safely for first boot (enabling UFW directly fails inside chroot)
 sed -i 's/^DEFAULT_INPUT_POLICY=.*/DEFAULT_INPUT_POLICY="DROP"/' /etc/default/ufw
@@ -485,6 +744,9 @@ fi
 if [[ "$HAS_NVIDIA" == "yes" ]]; then
     BOOT_OPTS+=" nvidia_drm.modeset=1 nvidia_drm.fbdev=1"
 fi
+if [[ " $ROLES " == *" hardening "* ]]; then
+    BOOT_OPTS+=" apparmor=1 security=apparmor lsm=landlock,lockdown,yama,integrity,apparmor,bpf"
+fi
 
 mkinitcpio -P
 bootctl install
@@ -520,6 +782,14 @@ if [[ "$FS" == "btrfs" ]]; then
     fi
     systemctl enable snapper-timeline.timer snapper-cleanup.timer
 fi
+
+if [[ -n "$ROLES" && -f /etc/novaarch/roles.sh ]]; then
+    # shellcheck disable=SC1091
+    source /etc/novaarch/roles.sh
+    for role in $ROLES; do
+        apply_role_config "$role" "$USERNAME" "$GPU_VENDORS"
+    done
+fi
 CHROOT_EOF
 
     # Set passwords outside the heredoc via stdin pipe (never in argv or files)
@@ -527,21 +797,65 @@ CHROOT_EOF
     printf 'root:%s\n' "$user_pass" | arch-chroot /mnt chpasswd
     unset user_pass
 
+    # Provision optional SSH public key
+    if [[ -n "$ssh_pubkey" ]]; then
+        log "Provisioning SSH authorized_keys for $username"
+        local resolved_key="$ssh_pubkey"
+        if [[ "$ssh_pubkey" == github:* ]]; then
+            local gh_user="${ssh_pubkey#github:}"
+            resolved_key=$(curl -fsSL --max-time 10 "https://github.com/${gh_user}.keys" || true)
+        fi
+        if [[ -n "$resolved_key" ]]; then
+            mkdir -p "/mnt/home/${username}/.ssh"
+            printf '%s\n' "$resolved_key" >"/mnt/home/${username}/.ssh/authorized_keys"
+            chmod 700 "/mnt/home/${username}/.ssh"
+            chmod 600 "/mnt/home/${username}/.ssh/authorized_keys"
+            arch-chroot /mnt chown -R "${username}:${username}" "/home/${username}/.ssh"
+        else
+            echo "Warning: could not fetch SSH public key; configure ~/.ssh/authorized_keys after reboot." >&2
+        fi
+    fi
+
     echo "[5/7] Applying dotfiles repo (if provided)..."
     if [[ -n "$dotfiles_repo" ]]; then
         log "Cloning dotfiles from $dotfiles_repo"
-        if ! arch-chroot /mnt runuser -u "$username" -- env DOTFILES_REPO="$dotfiles_repo" bash -euo pipefail -c '
-            git clone --depth=1 "$DOTFILES_REPO" ~/.dotfiles
-            if [[ -x ~/.dotfiles/install.sh ]]; then
-                ~/.dotfiles/install.sh
-            elif [[ -d ~/.dotfiles/.config ]]; then
-                mkdir -p ~/.config
-                cp -rn ~/.dotfiles/.config/* ~/.config/
+        if ! arch-chroot /mnt runuser -u "$username" -- env \
+            HOME="/home/${username}" \
+            USER="$username" \
+            LOGNAME="$username" \
+            XDG_CONFIG_HOME="/home/${username}/.config" \
+            XDG_STATE_HOME="/home/${username}/.local/state" \
+            DOTFILES_REPO="$dotfiles_repo" \
+            bash -euo pipefail -c '
+            cd "$HOME"
+            git clone --depth=1 "$DOTFILES_REPO" "$HOME/.dotfiles"
+            if [[ -x "$HOME/.dotfiles/install.sh" ]]; then
+                "$HOME/.dotfiles/install.sh"
+            elif [[ -d "$HOME/.dotfiles/.config" ]]; then
+                mkdir -p "$HOME/.config"
+                cp -rn "$HOME/.dotfiles/.config/"* "$HOME/.config/"
             fi
         '; then
             echo "Warning: dotfiles setup failed; you can retry from ~/.dotfiles after reboot." >&2
             log "Warning: dotfiles setup failed"
         fi
+    fi
+
+    # Write a clean starter .zshrc if dotfiles did not provide one
+    if [[ ! -f "/mnt/home/${username}/.zshrc" ]]; then
+        cat >"/mnt/home/${username}/.zshrc" <<'ZSHRC'
+HISTFILE="$HOME/.zsh_history"
+HISTSIZE=10000
+SAVEHIST=10000
+setopt HIST_IGNORE_DUPS SHARE_HISTORY
+
+autoload -Uz compinit && compinit
+
+command -v starship >/dev/null 2>&1 && eval "$(starship init zsh)"
+command -v zoxide >/dev/null 2>&1 && eval "$(zoxide init zsh)"
+command -v direnv >/dev/null 2>&1 && eval "$(direnv hook zsh)"
+ZSHRC
+        arch-chroot /mnt chown "${username}:${username}" "/home/${username}/.zshrc"
     fi
 
     echo "[6/7] Configuring login manager and desktop extras..."
@@ -553,7 +867,7 @@ CHROOT_EOF
 vt = 1
 
 [default_session]
-command = "tuigreet --time --remember --cmd Hyprland"
+command = "tuigreet --time --remember --cmd /usr/local/bin/novaarch-hyprland-session"
 user = "greeter"
 GREETD
 
@@ -567,7 +881,13 @@ GREETD
         if [[ "$install_flea" == "yes" ]]; then
             echo "Installing Flea file manager..."
             log "Installing Flea file manager"
-            if ! arch-chroot /mnt runuser -u "$username" -- bash -euo pipefail -c \
+            if ! arch-chroot /mnt runuser -u "$username" -- env \
+                HOME="/home/${username}" \
+                USER="$username" \
+                LOGNAME="$username" \
+                XDG_CONFIG_HOME="/home/${username}/.config" \
+                XDG_STATE_HOME="/home/${username}/.local/state" \
+                bash -euo pipefail -c \
                 'curl -fsSL https://raw.githubusercontent.com/thisisgm/flea/main/packaging/install.sh | bash'; then
                 echo "Warning: Flea install failed; you can install it after reboot." >&2
                 log "Warning: Flea install failed"
@@ -580,7 +900,13 @@ GREETD
         log "Bootstrapping yay-bin"
         if ! {
             arch-chroot /mnt pacman -S --needed --noconfirm base-devel git
-            arch-chroot /mnt runuser -u "$username" -- bash -euo pipefail -c \
+            arch-chroot /mnt runuser -u "$username" -- env \
+                HOME="/home/${username}" \
+                USER="$username" \
+                LOGNAME="$username" \
+                XDG_CONFIG_HOME="/home/${username}/.config" \
+                XDG_STATE_HOME="/home/${username}/.local/state" \
+                bash -euo pipefail -c \
                 'rm -rf /tmp/yay-bin && git clone --depth=1 https://aur.archlinux.org/yay-bin.git /tmp/yay-bin && cd /tmp/yay-bin && makepkg --noconfirm'
             arch-chroot /mnt bash -euo pipefail -c \
                 'pacman -U --noconfirm /tmp/yay-bin/yay-bin-*.pkg.tar.* && rm -rf /tmp/yay-bin'
@@ -597,10 +923,15 @@ GREETD
     CLEANUP_ACTIVE=0
     log "Installation completed successfully"
 
+    local done_msg="Installation complete!\n\nPost-install tools:\n  novaarch-role list\n  novaarch-snapshot list\n  novaarch-security status"
     if [[ "$de" == "hyprland" ]]; then
-        dialog --title "$TITLE" --msgbox "Installation complete!\n\nReboot into Nova Arch. Run 'fprintd-enroll' to register your fingerprint." 9 58
+        done_msg+="\n\nRun 'fprintd-enroll' to register your fingerprint."
+    fi
+
+    if [[ "$NON_INTERACTIVE" -eq 0 ]]; then
+        dialog --title "$TITLE" --msgbox "$done_msg" 13 58
     else
-        dialog --title "$TITLE" --msgbox "Installation complete!\n\nReboot into Nova Arch." 8 50
+        printf '%b\n' "$done_msg"
     fi
 }
 

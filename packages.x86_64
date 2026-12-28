@@ -31,3 +31,21 @@ sudo
 less
 bash-completion
 zsh
+
+# Sysadmin rescue & diagnostics
+tmux
+openssh
+rsync
+wireguard-tools
+nmap
+tcpdump
+mtr
+bind
+nvme-cli
+smartmontools
+hdparm
+testdisk
+ddrescue
+chntpw
+lsof
+jq

@@ -1,43 +1,51 @@
-# Nova Arch (Minimal)
+# Nova Arch (Minimal & Tech Powerhouse)
 
-A lean, Anarchy-style custom Arch Linux ISO built with `archiso` and targeting UEFI systems with `systemd-boot`.
+A lean, Anarchy-style custom Arch Linux live, rescue, and installer ISO built with `archiso` and targeting UEFI systems with `systemd-boot`.
 
 ## Features
-- UEFI live ISO with `systemd-boot`, root autologin on `tty1`, `NetworkManager`, and `systemd-timesyncd`
-- Interactive `dialog` TUI installer (`/root/install.sh`) with input validation, password confirmation, and cleanup trap
-- Optional LUKS2 full-disk encryption (auto-selects `sd-encrypt` + `rd.luks.name` on `systemd` initramfs)
-- `ext4` or `btrfs` subvolume layout (`@`, `@home`, `@snapshots`, `@var_log`, `@var_cache`) with `zstd` compression and Snapper
-- Kernel choice: `linux`, `linux-lts`, or `linux-zen`
-- Auto-detected CPU microcode and GPU drivers (AMD, Intel, and NVIDIA via `nvidia-open-dkms` with early KMS)
-- Environment presets: minimal Hyprland (`greetd` + `tuigreet` + `fprintd`, fonts, polkit, portals, optional Flea) or minimal TTY
-- Security and tuning: `ufw` preconfigured for first boot, `zram-generator`, `paccache.timer`, optional `yay-bin` bootstrap
+- **UEFI Live & Rescue ISO**: `systemd-boot`, root autologin on `tty1`, `NetworkManager`, `systemd-timesyncd`, plus recovery tools (`tmux`, `openssh`, `rsync`, `wireguard-tools`, `nmap`, `tcpdump`, `mtr`, `bind`, `nvme-cli`, `smartmontools`, `hdparm`, `testdisk`, `ddrescue`, `chntpw`, `lsof`, `jq`).
+- **Dual-Mode Installer (`/root/install.sh`)**:
+  - Interactive `dialog` TUI with role profile checklist, input validation, password confirmation, optional SSH public key (`github:<user>` or literal key), and cleanup trap.
+  - Unattended declarative mode: `/root/install.sh --config <profile.env> [--yes]` (see [examples/workstation.env.example](examples/workstation.env.example)).
+- **Encryption & Rollback**: Optional LUKS2 full-disk encryption (`sd-encrypt` + `rd.luks.name`), `ext4` or `btrfs` subvolumes (`@`, `@home`, `@snapshots`, `@var_log`, `@var_cache`) with `zstd` compression and Snapper.
+- **Kernel & GPU Detection**: `linux`, `linux-lts`, or `linux-zen`, auto CPU microcode, and GPU-aware drivers (`nvidia-open-dkms` with early KMS, AMD, Intel).
+- **Desktop Preset**: Minimal Hyprland (`greetd` + `tuigreet` + `fprintd`, fonts, polkit, portals, optional Flea) or minimal TTY.
+
+## Selectable Role Profiles
+| Role | Default | Description |
+|---|---|---|
+| `base-tech` | `on` | Modern CLI (`tmux`, `rg`, `fd`, `bat`, `eza`, `jq`, `yq`, `btop`, `zoxide`, `starship`, `direnv`, `age`, `sops`), WireGuard/Tailscale, TPM2 & Secure Boot tools |
+| `hardening` | `on` | Kernel/sysctl network hardening (`rp_filter = 2`, `ptrace_scope = 1`) and AppArmor LSM enforcement |
+| `sysadmin` | `off` | `nmap`, `tcpdump`, `wireshark`, `mtr`, `bind`, `iperf3`, `socat`, `nftables`, `openvpn`, `ansible`, `sshuttle`, `mosh`, `picocom`, `smartmontools`, `nvme-cli` |
+| `secops` | `off` | `masscan`, `mitmproxy`, `gobuster`, `sqlmap`, `nikto`, `john`, `hashcat`, `gnupg`, `yubikey-manager`, `trivy`, `gitleaks`, `firejail`, `bubblewrap`, `audit`, `lynis`, `rkhunter` |
+| `devops` | `off` | `docker`, rootless `podman`, `distrobox`, `kubectl`, `helm`, `k9s`, `kubectx`, `kind`, `opentofu`, `terragrunt`, `packer`, `aws-cli-v2`, `github-cli`, `act`, `xh` |
+| `swe` | `off` | `base-devel`, `clang`, `lld`, `cmake`, `ninja`, `gdb`, `lldb`, `valgrind`, `perf`, `neovim`, `helix`, `git-delta`, `lazygit`, `mise`, `uv`, `rustup`, `go`, `bun`, `sqlite`, `valkey` |
+| `ai-ml` | `off` | `python`, `uv`, `git-lfs`, `nvtop`, `duckdb`, `ollama` + auto NVIDIA (`cuda`, `cudnn`, `nvidia-container-toolkit`, `ollama-cuda`) or AMD (`rocm-hip-sdk`, `rocm-opencl-sdk`, `ollama-rocm`) |
+| `virt-lab` | `off` | `qemu-full`, `libvirt`, `virt-manager`, `dnsmasq`, `edk2-ovmf`, `swtpm` |
+
+## Post-Install Management CLIs
+- `novaarch-role list | show <role> | install <roles...> | sync` - manage role profiles and `/etc/novaarch/profiles.conf`
+- `novaarch-snapshot list | create <desc> | rollback <id> [--device <dev>] [--yes]` - manage Snapper snapshots and atomic Btrfs `@` rollbacks (works on live system or from rescue ISO)
+- `novaarch-security status | enroll-tpm2 <dev> | setup-secureboot | init-usbguard` - inspect and configure LUKS2/TPM2, Secure Boot (`sbctl`), AppArmor, UFW, sysctl, and USBGuard
 
 ## Structure
-- `profiledef.sh` - ISO name, labels, compression, and file permissions
-- `packages.x86_64` - Minimal package list for the live ISO
+- `profiledef.sh` - ISO metadata, compression, and file permissions
+- `packages.x86_64` - Live and rescue ISO package list
 - `pacman.conf` - Pacman configuration used by `mkarchiso`
 - `efiboot/` - `systemd-boot` config and live ISO entry (`archisosearchuuid`)
-- `airootfs/` - Overlay copied directly onto the live root filesystem
-  - `etc/hostname`, `etc/os-release`, `etc/motd` - Custom branding and welcome banner
-  - `etc/systemd/system/` - `tty1` autologin, `NetworkManager`, and `systemd-timesyncd` enablement
-  - `etc/novaarch/agent/` - Bundled agent system map and ops skill (persisted to `/etc/novaarch/` on install)
-  - `root/install.sh` - Modular `dialog`-based TUI installer
-- `tests/validate.sh` - Syntax, ShellCheck, package, overlay, and unit tests
-- `.github/workflows/build-iso.yml` - CI lint, package verification, and ISO build pipeline
+- `examples/workstation.env.example` - Declarative unattended install example
+- `airootfs/` - Live root filesystem overlay (`roles.sh`, `install.sh`, `novaarch-*` CLIs, systemd units, `motd`, bundled agent docs)
+- `tests/validate.sh` - Syntax, ShellCheck, package, overlay, role, and unit tests
+- `.github/workflows/build-iso.yml` - CI lint, official Arch package verification, and ISO build pipeline
 
-## Validate
+## Validate, Build & Test
 ```bash
 ./tests/validate.sh
-```
-
-## Build (on an Arch machine or container)
-```bash
 sudo pacman -S archiso
 sudo mkarchiso -v -w /tmp/archiso-tmp -o ./out .
 ```
 
-## Test in QEMU
-Live boot:
+Live boot in QEMU:
 ```bash
 qemu-system-x86_64 -enable-kvm -m 2G -bios /usr/share/edk2/x64/OVMF.fd -cdrom ./out/novaarch-*.iso
 ```

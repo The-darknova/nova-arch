@@ -41,12 +41,25 @@ jobs:
       - name: Run validation and unit tests
         run: REQUIRE_SHELLCHECK=1 ./tests/validate.sh
 
-      - name: Verify live ISO packages exist
+      - name: Verify live ISO and role packages exist
         run: |
           mapfile -t pkgs < <(grep -Ev '^\s*(#|$)' packages.x86_64)
           for pkg in "${pkgs[@]}"; do
             pacman -Si "$pkg" >/dev/null
           done
+          bash -euo pipefail -c '
+            source airootfs/etc/novaarch/roles.sh
+            mapfile -t role_pkgs < <(
+              for r in "${NOVAARCH_ROLES[@]}"; do
+                role_packages "$r" ""
+                role_packages "$r" "nvidia"
+                role_packages "$r" "amd"
+              done | sort -u
+            )
+            for pkg in "${role_pkgs[@]}"; do
+              pacman -Si "$pkg" >/dev/null
+            done
+          '
 
       - name: Build ISO
         run: mkarchiso -v -w /tmp/archiso-tmp -o ./out .

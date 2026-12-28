@@ -1,9 +1,13 @@
-Welcome to Nova Arch (Minimal) Live ISO.
+Welcome to Nova Arch (Minimal) Live & Rescue ISO.
 
 Connect to Wi-Fi (if needed):
   nmtui
   # or: nmcli device wifi connect "<SSID>" --ask
 
 Start the installer:
-  /root/install.sh
+  /root/install.sh                         # Interactive TUI
+  /root/install.sh --config <profile.env>  # Unattended declarative install
 
+Rescue & Btrfs rollback:
+  novaarch-snapshot rollback <id> --device <btrfs-partition>
+  # Tools available: tmux, testdisk, ddrescue, nvme, smartctl, nmap, tcpdump

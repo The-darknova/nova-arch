@@ -1,0 +1,153 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Security posture and hardening helper for Nova Arch.
+
+usage() {
+    cat <<'EOF'
+Usage: novaarch-security <command> [options]
+
+Commands:
+  status                        Show LUKS, TPM2, Secure Boot, AppArmor, UFW, sysctl, USBGuard status
+  enroll-tpm2 <luks-partition>  Enroll TPM2 PCR 7 unlock (and optional recovery key) on LUKS2 device
+  setup-secureboot              Create/enroll sbctl keys and sign systemd-boot + kernels
+  init-usbguard                 Install/configure USBGuard allowlist from currently attached devices
+  -h, --help                    Show this help message
+EOF
+}
+
+require_root() {
+    if [[ "$EUID" -ne 0 ]]; then
+        printf 'Error: run as root (e.g. pkexec novaarch-security ...).\n' >&2
+        exit 1
+    fi
+}
+
+cmd_status() {
+    printf '=== Nova Arch Security Status ===\n'
+
+    if [[ -e /dev/mapper/cryptroot ]]; then
+        printf 'LUKS2 root:       active (/dev/mapper/cryptroot)\n'
+    else
+        printf 'LUKS2 root:       not mapped as cryptroot\n'
+    fi
+
+    if [[ -e /dev/tpmrm0 || -e /dev/tpm0 ]]; then
+        printf 'TPM2 device:      present\n'
+    else
+        printf 'TPM2 device:      not detected\n'
+    fi
+
+    if command -v sbctl >/dev/null 2>&1; then
+        printf 'Secure Boot:\n'
+        sbctl status 2>/dev/null | sed 's/^/  /' || true
+    else
+        printf 'Secure Boot:      sbctl not installed\n'
+    fi
+
+    if [[ -f /sys/kernel/security/lsm ]]; then
+        printf 'Active LSMs:      %s\n' "$(cat /sys/kernel/security/lsm)"
+    fi
+
+    if command -v ufw >/dev/null 2>&1; then
+        printf 'UFW firewall:     %s\n' "$(ufw status 2>/dev/null | head -n 1 || printf 'unknown')"
+    else
+        printf 'UFW firewall:     not installed\n'
+    fi
+
+    if [[ -f /etc/sysctl.d/99-novaarch-hardening.conf ]]; then
+        printf 'Sysctl hardening: configured (/etc/sysctl.d/99-novaarch-hardening.conf)\n'
+    else
+        printf 'Sysctl hardening: not configured\n'
+    fi
+
+    if command -v usbguard >/dev/null 2>&1; then
+        printf 'USBGuard:         %s\n' "$(systemctl is-active usbguard.service 2>/dev/null || printf 'inactive')"
+    else
+        printf 'USBGuard:         not installed\n'
+    fi
+}
+
+cmd_enroll_tpm2() {
+    require_root
+    local dev="${1:-}"
+    if [[ -z "$dev" || ! -b "$dev" ]]; then
+        printf 'Error: valid LUKS2 block device required (e.g. /dev/nvme0n1p2).\n' >&2
+        exit 1
+    fi
+    if ! cryptsetup isLuks "$dev"; then
+        printf 'Error: %s is not a LUKS device.\n' "$dev" >&2
+        exit 1
+    fi
+    if [[ ! -e /dev/tpmrm0 && ! -e /dev/tpm0 ]]; then
+        printf 'Error: no TPM2 device detected.\n' >&2
+        exit 1
+    fi
+
+    read -r -p "Enroll a recovery key first? [Y/n] " reply
+    if [[ ! "$reply" =~ ^[Nn]$ ]]; then
+        systemd-cryptenroll --recovery-key "$dev"
+    fi
+    systemd-cryptenroll --tpm2-device=auto --tpm2-pcrs=7 "$dev"
+    printf 'TPM2 PCR 7 enrollment complete for %s.\n' "$dev"
+}
+
+cmd_setup_secureboot() {
+    require_root
+    if ! command -v sbctl >/dev/null 2>&1; then
+        pacman -S --needed --noconfirm sbctl
+    fi
+    sbctl create-keys
+    sbctl enroll-keys -m
+    local kernel_img
+    for kernel_img in /boot/vmlinuz-*; do
+        [[ -f "$kernel_img" ]] && sbctl sign -s "$kernel_img"
+    done
+    for efi in /boot/EFI/systemd/systemd-bootx64.efi /boot/EFI/BOOT/BOOTX64.EFI; do
+        [[ -f "$efi" ]] && sbctl sign -s "$efi"
+    done
+    sbctl verify || true
+}
+
+cmd_init_usbguard() {
+    require_root
+    if ! command -v usbguard >/dev/null 2>&1; then
+        pacman -S --needed --noconfirm usbguard
+    fi
+    mkdir -p /etc/usbguard
+    usbguard generate-policy >/etc/usbguard/rules.conf
+    chmod 600 /etc/usbguard/rules.conf
+    systemctl enable --now usbguard.service
+    printf 'USBGuard initialized with currently connected devices.\n'
+}
+
+main() {
+    local cmd="${1:-}"
+    case "$cmd" in
+        status)
+            cmd_status
+            ;;
+        enroll-tpm2)
+            shift
+            cmd_enroll_tpm2 "$@"
+            ;;
+        setup-secureboot)
+            cmd_setup_secureboot
+            ;;
+        init-usbguard)
+            cmd_init_usbguard
+            ;;
+        -h|--help|"")
+            usage
+            ;;
+        *)
+            printf 'Error: unknown command "%s"\n' "$cmd" >&2
+            usage >&2
+            exit 1
+            ;;
+    esac
+}
+
+if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
+    main "$@"
+fi
