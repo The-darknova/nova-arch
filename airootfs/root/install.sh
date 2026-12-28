@@ -161,7 +161,7 @@ mount "$PART_EFI" /mnt/boot
 
 echo "[2/6] Installing base packages..."
 # shellcheck disable=SC2086
-pacstrap -K /mnt base "$KERNEL" linux-firmware $UCODE_PKG $GPU_PKGS $CRYPT_PKG $SNAP_PKGS zram-generator networkmanager wpa_supplicant ca-certificates ufw pacman-contrib sudo nano git efibootmgr $DE_PKGS
+pacstrap -K /mnt base "$KERNEL" linux-firmware $UCODE_PKG $GPU_PKGS $CRYPT_PKG $SNAP_PKGS zram-generator networkmanager wpa_supplicant ca-certificates ufw pacman-contrib zsh sudo nano git efibootmgr $DE_PKGS
 
 echo "[3/5] Generating fstab..."
 genfstab -U /mnt >> /mnt/etc/fstab
@@ -176,7 +176,7 @@ locale-gen
 echo "LANG=en_US.UTF-8" > /etc/locale.conf
 echo "KEYMAP=$KEYMAP" > /etc/vconsole.conf
 
-useradd -m -G wheel -s /bin/bash "$USERNAME"
+useradd -m -G wheel -s /bin/zsh "$USERNAME"
 echo "$USERNAME:$USER_PASS" | chpasswd
 echo "root:$USER_PASS" | chpasswd
 sed -i 's/^# %wheel ALL=(ALL:ALL) ALL/%wheel ALL=(ALL:ALL) ALL/' /etc/sudoers
