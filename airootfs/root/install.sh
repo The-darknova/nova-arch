@@ -95,7 +95,7 @@ Proceed?" 20 60 || exit 0
 # Map desktop packages
 DE_PKGS=""
 if [[ "$DE" == "hyprland" ]]; then
-    DE_PKGS="hyprland kitty wofi waybar xdg-desktop-portal-hyprland greetd greetd-tuigreet fprintd wl-clipboard mako hyprlock hypridle pipewire wireplumber pipewire-pulse pipewire-alsa sof-firmware alsa-utils v4l-utils fzf network-manager-applet nwg-displays kanshi"
+    DE_PKGS="hyprland kitty wofi waybar xdg-desktop-portal-hyprland greetd greetd-tuigreet fprintd wl-clipboard mako hyprlock hypridle pipewire wireplumber pipewire-pulse pipewire-alsa sof-firmware alsa-utils v4l-utils grim slurp wf-recorder fzf network-manager-applet nwg-displays kanshi"
 fi
 
 # Auto-detect CPU microcode
