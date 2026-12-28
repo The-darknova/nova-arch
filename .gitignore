@@ -1,0 +1,7 @@
+out/
+work/
+*.iso
+*.sha256
+SHA256SUMS
+*.log
+.DS_Store

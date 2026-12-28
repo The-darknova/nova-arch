@@ -10,6 +10,7 @@ mkinitcpio-archiso
 
 # Bootloaders & filesystem tools
 efibootmgr
+gptfdisk
 dosfstools
 e2fsprogs
 btrfs-progs
@@ -22,6 +23,7 @@ ca-certificates
 
 # Installer & essentials
 arch-install-scripts
+curl
 dialog
 git
 nano

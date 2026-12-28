@@ -4,9 +4,28 @@ on:
   workflow_dispatch:
   push:
     branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run validation and unit tests
+        run: REQUIRE_SHELLCHECK=1 ./tests/validate.sh
+
   build:
+    needs: lint
     runs-on: ubuntu-latest
     container:
       image: archlinux:latest
@@ -16,18 +35,21 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Validate scripts
-        run: |
-          bash -n profiledef.sh
-          bash -n airootfs/root/install.sh
+      - name: Install archiso and shellcheck
+        run: pacman -Syu --noconfirm archiso shellcheck
 
-      - name: Install archiso
+      - name: Run validation and unit tests
+        run: REQUIRE_SHELLCHECK=1 ./tests/validate.sh
+
+      - name: Verify live ISO packages exist
         run: |
-          pacman -Syu --noconfirm archiso
+          mapfile -t pkgs < <(grep -Ev '^\s*(#|$)' packages.x86_64)
+          for pkg in "${pkgs[@]}"; do
+            pacman -Si "$pkg" >/dev/null
+          done
 
       - name: Build ISO
-        run: |
-          mkarchiso -v -w /tmp/archiso-tmp -o ./out .
+        run: mkarchiso -v -w /tmp/archiso-tmp -o ./out .
 
       - name: Verify ISO output
         run: |

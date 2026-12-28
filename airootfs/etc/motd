@@ -1,0 +1,9 @@
+Welcome to Nova Arch (Minimal) Live ISO.
+
+Connect to Wi-Fi (if needed):
+  nmtui
+  # or: nmcli device wifi connect "<SSID>" --ask
+
+Start the installer:
+  /root/install.sh
+

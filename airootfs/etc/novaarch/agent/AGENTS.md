@@ -1,8 +1,9 @@
-# Nova Arch — Agent System Guidelines
+# Nova Arch - Agent System Guidelines
 
-You are managing **Nova Arch**, a minimal Arch Linux + Hyprland system configured from `The-darknova/my-arch-dotfiles` (cloned at `~/.dotfiles`).
+You are managing **Nova Arch**, a minimal Arch Linux + Hyprland system configured from `The-darknova/my-arch-dotfiles` (cloned at `~/.dotfiles`). This file is persisted at `/etc/novaarch/agent/AGENTS.md` on installed systems.
 
 ## System Map
+- **Storage (when Btrfs is selected):** subvolumes `@` (`/`), `@home` (`/home`), `@snapshots` (`/.snapshots`), `@var_log` (`/var/log`), `@var_cache` (`/var/cache`) with `noatime,compress=zstd,space_cache=v2`
 - **Hyprland configs:** `~/.config/hypr/` (`hyprland.conf`, `monitors.conf`, `autostart.conf`, `keybinds.conf`)
 - **Monitor profiles:** `~/.config/kanshi/config` (automatic switching for undocked/work/home)
 - **Bar & terminal:** `~/.config/waybar/`, `~/.config/kitty/kitty.conf`
