@@ -1,4 +1,4 @@
-name: Build Nova Arch ISO
+name: Build & Test Nova Arch ISO
 
 on:
   workflow_dispatch:
@@ -16,6 +16,11 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Validate scripts
+        run: |
+          bash -n profiledef.sh
+          bash -n airootfs/root/install.sh
+
       - name: Install archiso
         run: |
           pacman -Syu --noconfirm archiso
@@ -24,9 +29,16 @@ jobs:
         run: |
           mkarchiso -v -w /tmp/archiso-tmp -o ./out .
 
+      - name: Verify ISO output
+        run: |
+          ls -lh ./out/*.iso
+          sha256sum ./out/*.iso | tee ./out/SHA256SUMS
+
       - name: Upload ISO artifact
         uses: actions/upload-artifact@v4
         with:
           name: novaarch-iso
-          path: ./out/*.iso
+          path: |
+            ./out/*.iso
+            ./out/SHA256SUMS
           retention-days: 14
