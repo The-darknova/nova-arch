@@ -1,0 +1,30 @@
+# Core system
+base
+linux
+linux-firmware
+intel-ucode
+amd-ucode
+pciutils
+mkinitcpio
+mkinitcpio-archiso
+
+# Bootloaders & filesystem tools
+efibootmgr
+dosfstools
+e2fsprogs
+btrfs-progs
+cryptsetup
+
+# Networking (including WPA-Enterprise / 802.1X)
+networkmanager
+wpa_supplicant
+ca-certificates
+
+# Installer & essentials
+arch-install-scripts
+dialog
+git
+nano
+sudo
+less
+bash-completion
