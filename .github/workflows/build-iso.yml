@@ -35,8 +35,8 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install archiso and shellcheck
-        run: pacman -Syu --noconfirm archiso shellcheck
+      - name: Install archiso, shellcheck, and mkinitcpio
+        run: pacman -Syu --noconfirm archiso shellcheck mkinitcpio
 
       - name: Run validation and unit tests
         run: REQUIRE_SHELLCHECK=1 ./tests/validate.sh
@@ -65,6 +65,7 @@ jobs:
         run: mkarchiso -v -w /tmp/archiso-tmp -o ./out .
 
       - name: Verify ISO output
+        shell: bash
         run: |
           ls -lh ./out/*.iso
           sha256sum ./out/*.iso | tee ./out/SHA256SUMS
