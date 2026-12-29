@@ -211,6 +211,7 @@ ui_init_colors() {
         C_YELLOW="3"
         C_SEL_BG="5"
         C_SEL_FG="0"
+        C_BORDER_SUB="normal"
     else
         C_ACCENT="#9e6bff"
         C_CYAN="#26d4eb"
@@ -221,6 +222,7 @@ ui_init_colors() {
         C_YELLOW="#e0b85c"
         C_SEL_BG="#9e6bff"
         C_SEL_FG="#08080f"
+        C_BORDER_SUB="rounded"
     fi
 }
 
@@ -239,15 +241,21 @@ ui_calc_layout() {
     fi
 
     UI_PAD_L=$(( (UI_COLS - UI_BOX_W) / 2 ))
-    (( UI_PAD_L < 0 )) && UI_PAD_L=0
+    if (( UI_PAD_L < 0 )); then
+        UI_PAD_L=0
+    fi
     UI_INNER_PAD=$(( UI_PAD_L + 2 ))
 }
 
 ui_vpad() {
     local content_h="${1:-18}"
     local pad=$(( (UI_LINES - content_h) / 2 ))
-    (( pad < 1 )) && pad=1
-    (( pad > 8 )) && pad=8
+    if (( pad < 1 )); then
+        pad=1
+    fi
+    if (( pad > 8 )); then
+        pad=8
+    fi
     local i
     for (( i = 0; i < pad; i++ )); do
         printf '\n'
@@ -295,7 +303,7 @@ ui_intro_splash() {
     printf '\n'
     gum style --foreground "$C_MUTED" --align center --width "$UI_BOX_W" --margin "0 $UI_PAD_L" \
         "Minimal Tech Powerhouse  |  Arch Linux + Hyprland"
-    read -r -t 0.7 -n 1 -s || true
+    read -r -t 0.7 -n 1 -s _ || true
 }
 
 ui_status_bar() {
@@ -323,7 +331,7 @@ ui_progress_bar() {
     local bar="" i
     for (( i = 0; i < filled; i++ )); do bar+="="; done
     for (( i = 0; i < empty; i++ )); do bar+="-"; done
-    gum style --border rounded --border-foreground "$C_ACCENT" \
+    gum style --border "$C_BORDER_SUB" --border-foreground "$C_ACCENT" \
         --foreground "$C_TEXT" --bold --align center \
         --width "$UI_BOX_W" --margin "0 $UI_PAD_L" --padding "0 1" \
         "Step ${step}/${total}  [${bar}]  ${label}"
@@ -365,7 +373,7 @@ ui_phase() {
         ui_init_colors
         ui_calc_layout
         printf '\n'
-        gum style --border rounded --border-foreground "$C_CYAN" \
+        gum style --border "$C_BORDER_SUB" --border-foreground "$C_CYAN" \
             --foreground "$C_CYAN" --bold --padding "0 2" \
             --width "$UI_BOX_W" --margin "0 $UI_PAD_L" \
             "[${step}/${total}]  ${label}"

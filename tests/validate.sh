@@ -143,6 +143,7 @@ assert_true "install.sh symlinks resolv.conf to systemd-resolved stub" grep -qF 
 assert_true "install.sh has bootctl --no-variables fallback" grep -qF 'bootctl --no-variables install' airootfs/root/install.sh
 assert_false "install.sh does not overwrite PAM header with 1i" grep -qF '1i auth sufficient pam_fprintd.so' airootfs/root/install.sh
 assert_true "install.sh excludes debug AUR packages" grep -qF '*-debug-*' airootfs/root/install.sh
+# shellcheck disable=SC2016
 assert_false "novaarch-security avoids set -e short-circuit in sbctl loop" grep -qF '[[ -f "$efi" ]] && sbctl' airootfs/usr/local/bin/novaarch-security
 
 echo "=== 6. Unit tests for roles.sh ==="
