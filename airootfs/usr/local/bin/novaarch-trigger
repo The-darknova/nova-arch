@@ -307,7 +307,8 @@ cmd_capture_screenrecord() {
     [[ -n "$sel" ]] || return 0
 
     mkdir -p "$HOME/Videos"
-    local out_file="$HOME/Videos/rec-$(date +%Y%m%d-%H%M%S).mp4"
+    local out_file
+    out_file="$HOME/Videos/rec-$(date +%Y%m%d-%H%M%S).mp4"
     local -a rec_args=(-g "$sel" -f "$out_file")
     if (( with_mic )); then
         rec_args+=(--audio)
@@ -466,7 +467,8 @@ cmd_reminder() {
             local mins="$1"
             shift || true
             local msg="${*:-Reminder (${mins}m)}"
-            local unit="omarchy-reminder-${mins}m-$(date +%s)"
+            local unit
+            unit="omarchy-reminder-${mins}m-$(date +%s)"
             mkdir -p "$REMINDER_DIR"
             printf '%s\n' "$msg" >"${REMINDER_DIR}/${unit}.message"
             systemd-run --user --quiet --on-active="${mins}m" --unit="$unit" \
