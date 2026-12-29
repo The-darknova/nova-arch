@@ -15,11 +15,14 @@ gptfdisk
 dosfstools
 e2fsprogs
 btrfs-progs
+exfatprogs
+ntfs-3g
 cryptsetup
 
 # Networking (including WPA-Enterprise / 802.1X)
 networkmanager
 wpa_supplicant
+wireless-regdb
 ca-certificates
 
 # Installer & essentials
@@ -50,3 +53,7 @@ ddrescue
 chntpw
 lsof
 jq
+usbutils
+dmidecode
+7zip
+pv

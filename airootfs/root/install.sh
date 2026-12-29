@@ -612,7 +612,7 @@ Proceed?" 24 66 || exit 0
     echo "[2/7] Installing base and role packages..."
     log "Running pacstrap"
     local -a pkgs=(
-        base "$kernel" linux-firmware
+        base "$kernel" linux-firmware wireless-regdb kernel-modules-hook
         zram-generator networkmanager wpa_supplicant ca-certificates
         ufw pacman-contrib zsh sudo nano git curl
     )
@@ -643,6 +643,12 @@ Proceed?" 24 66 || exit 0
             pavucontrol bluez bluez-utils blueman xdg-utils
             grim slurp wf-recorder fzf
             network-manager-applet nwg-displays kanshi
+            chromium gnome-keyring xdg-user-dirs gvfs gvfs-mtp gvfs-smb udiskie
+            tlp fwupd noto-fonts-emoji noto-fonts-cjk gnome-themes-extra qt6-imageformats
+            hyprsunset gst-plugin-pipewire pipewire-jack rtkit
+            mpv loupe papers gnome-disk-utility yazi
+            cups cups-filters avahi nss-mdns
+            gtk3 libxt mailcap dbus-glib nss ffmpeg
         )
     fi
     if [[ ${#selected_roles[@]} -gt 0 ]]; then
@@ -731,9 +737,15 @@ case ":$PATH:" in
 esac
 ZSHENV
 
-systemctl enable NetworkManager paccache.timer ufw
+systemctl enable NetworkManager paccache.timer ufw linux-modules-cleanup.service systemd-oomd.service
 if [[ "$BOOT_MODE" == "uefi" ]]; then
     systemctl enable systemd-boot-update.service
+fi
+if [[ "$DE" == "hyprland" ]]; then
+    systemctl enable bluetooth.service tlp.service avahi-daemon.service cups.socket 2>/dev/null || true
+    if [[ -f /etc/nsswitch.conf ]] && ! grep -q 'mdns_minimal' /etc/nsswitch.conf; then
+        sed -i 's/\bresolve\b/mdns_minimal [NOTFOUND=return] resolve/' /etc/nsswitch.conf
+    fi
 fi
 if [[ "$DE" == "hyprland" ]]; then
     systemctl enable bluetooth.service 2>/dev/null || true
@@ -935,9 +947,61 @@ GREETD
         if [[ -f /mnt/etc/pam.d/greetd ]]; then
             grep -q "pam_fprintd.so" /mnt/etc/pam.d/greetd || \
                 sed -i '1i auth sufficient pam_fprintd.so' /mnt/etc/pam.d/greetd
+            grep -q "auth.*pam_gnome_keyring.so" /mnt/etc/pam.d/greetd || \
+                printf 'auth       optional     pam_gnome_keyring.so\n' >>/mnt/etc/pam.d/greetd
+            grep -q "session.*pam_gnome_keyring.so" /mnt/etc/pam.d/greetd || \
+                printf 'session    optional     pam_gnome_keyring.so auto_start\n' >>/mnt/etc/pam.d/greetd
         fi
 
+        arch-chroot /mnt runuser -u "$username" -- env \
+            HOME="/home/${username}" \
+            xdg-user-dirs-update || true
+
         arch-chroot /mnt systemctl enable greetd
+
+        echo "Installing Zen Browser (zen-browser-bin)..."
+        log "Installing zen-browser-bin from AUR"
+        if ! {
+            arch-chroot /mnt pacman -S --needed --noconfirm base-devel git
+            arch-chroot /mnt runuser -u "$username" -- env \
+                HOME="/home/${username}" \
+                USER="$username" \
+                LOGNAME="$username" \
+                XDG_CONFIG_HOME="/home/${username}/.config" \
+                XDG_STATE_HOME="/home/${username}/.local/state" \
+                bash -euo pipefail -c \
+                'rm -rf /tmp/zen-browser-bin && git clone --depth=1 https://aur.archlinux.org/zen-browser-bin.git /tmp/zen-browser-bin && cd /tmp/zen-browser-bin && makepkg --noconfirm'
+            arch-chroot /mnt bash -euo pipefail -c \
+                'pacman -U --noconfirm /tmp/zen-browser-bin/zen-browser-bin-*.pkg.tar.* && rm -rf /tmp/zen-browser-bin'
+        }; then
+            echo "Warning: zen-browser-bin install failed; falling back to chromium as default browser." >&2
+            log "Warning: zen-browser-bin install failed; falling back to chromium"
+        fi
+
+        local default_browser_bin="chromium"
+        local default_browser_desktop="chromium.desktop"
+        if [[ -x /mnt/usr/bin/zen-browser ]]; then
+            default_browser_bin="zen-browser"
+            default_browser_desktop="zen.desktop"
+        fi
+
+        if grep -q '^BROWSER=' /mnt/etc/environment 2>/dev/null; then
+            sed -i "s|^BROWSER=.*|BROWSER=${default_browser_bin}|" /mnt/etc/environment
+        else
+            printf 'BROWSER=%s\n' "$default_browser_bin" >>/mnt/etc/environment
+        fi
+
+        mkdir -p "/mnt/home/${username}/.config"
+        cat >"/mnt/home/${username}/.config/mimeapps.list" <<MIME
+[Default Applications]
+text/html=${default_browser_desktop}
+x-scheme-handler/http=${default_browser_desktop}
+x-scheme-handler/https=${default_browser_desktop}
+x-scheme-handler/about=${default_browser_desktop}
+x-scheme-handler/unknown=${default_browser_desktop}
+application/xhtml+xml=${default_browser_desktop}
+MIME
+        arch-chroot /mnt chown -R "${username}:${username}" "/home/${username}/.config"
 
         if [[ "$install_flea" == "yes" ]]; then
             echo "Installing Flea file manager..."

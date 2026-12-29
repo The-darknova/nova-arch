@@ -9,7 +9,7 @@ A lean, Anarchy-style custom Arch Linux live, rescue, and installer ISO built wi
   - Unattended declarative mode: `/root/install.sh --config <profile.env> [--yes]` (see [examples/workstation.env.example](examples/workstation.env.example)).
 - **Encryption & Rollback**: Optional LUKS2 full-disk encryption (`sd-encrypt` + `rd.luks.name`), `ext4` or `btrfs` subvolumes (`@`, `@home`, `@snapshots`, `@var_log`, `@var_cache`) with `zstd` compression and Snapper.
 - **Kernel & GPU Detection**: `linux`, `linux-lts`, or `linux-zen`, auto CPU microcode, and GPU-aware drivers (`nvidia-open-dkms` with early KMS, AMD, Intel).
-- **Desktop Preset**: Minimal Hyprland (`greetd` + `tuigreet` + `fprintd`, fonts, polkit, portals, optional Flea) or minimal TTY.
+- **Desktop Preset**: Minimal Hyprland (`greetd` + `tuigreet` + `fprintd` + `gnome-keyring`, `zen-browser-bin` default with `chromium` fallback, `tlp`, `hyprsunset`, `avahi`/`cups`, `kernel-modules-hook`, fonts, polkit, portals, optional Flea) or minimal TTY.
 
 ## Selectable Role Profiles
 | Role | Default | Description |

@@ -63,6 +63,8 @@ role_packages() {
                 tmux ripgrep fd bat eza jq yq btop openssh rsync tree
                 man-db tealdeer zoxide starship direnv age sops
                 wireguard-tools tailscale sbctl tpm2-tss
+                atuin 7zip fastfetch glow plocate whois just sshpass
+                qrencode yt-dlp
             )
             ;;
         sysadmin)
@@ -71,6 +73,8 @@ role_packages() {
                 socat openbsd-netcat ethtool iproute2 nftables openvpn
                 ansible sshuttle mosh picocom lsof strace sysstat
                 smartmontools nvme-cli
+                remmina freerdp openconnect networkmanager-openvpn
+                networkmanager-openconnect
             )
             ;;
         secops)
@@ -84,7 +88,7 @@ role_packages() {
             pkgs=(
                 docker docker-compose docker-buildx podman distrobox
                 kubectl helm k9s kubectx kind opentofu terragrunt packer
-                aws-cli-v2 github-cli act xh
+                aws-cli-v2 github-cli act xh lazydocker incus
             )
             ;;
         swe)
@@ -92,6 +96,7 @@ role_packages() {
                 base-devel clang lld cmake ninja gdb lldb valgrind perf
                 neovim helix git-delta lazygit github-cli mise uv rustup
                 go bun postgresql-libs sqlite valkey
+                tree-sitter-cli android-tools
             )
             ;;
         ai-ml)
@@ -104,7 +109,7 @@ role_packages() {
             fi
             ;;
         virt-lab)
-            pkgs=(qemu-full libvirt virt-manager dnsmasq edk2-ovmf swtpm)
+            pkgs=(qemu-full libvirt virt-manager dnsmasq edk2-ovmf swtpm virtiofsd)
             ;;
         hardening)
             pkgs=(apparmor)
@@ -180,6 +185,7 @@ SSHD
 dns=systemd-resolved
 NMDNS
             systemctl enable systemd-resolved.service 2>/dev/null || true
+            systemctl enable tailscaled.service 2>/dev/null || true
             ;;
         sysadmin)
             add_user_to_group_if_exists "$username" wireshark
@@ -193,7 +199,9 @@ NMDNS
             ;;
         devops)
             add_user_to_group_if_exists "$username" docker
+            add_user_to_group_if_exists "$username" incus-admin
             systemctl enable docker.service 2>/dev/null || true
+            systemctl enable incus.socket 2>/dev/null || true
             if [[ -n "$username" ]]; then
                 touch /etc/subuid /etc/subgid
                 grep -q "^${username}:" /etc/subuid || printf '%s:100000:65536\n' "$username" >>/etc/subuid

@@ -85,6 +85,7 @@ dupes=$(printf '%s\n' "${pkg_lines[@]}" | sort | uniq -d)
 assert_eq "no duplicate packages in packages.x86_64" "" "$dupes"
 
 for req in gptfdisk dialog arch-install-scripts networkmanager curl cryptsetup btrfs-progs mkinitcpio-archiso syslinux \
+    wireless-regdb usbutils dmidecode exfatprogs ntfs-3g 7zip pv \
     tmux openssh testdisk ddrescue nvme-cli smartmontools wireguard-tools nmap; do
     assert_true "packages.x86_64 includes $req" grep -qx "$req" packages.x86_64
 done
@@ -122,6 +123,14 @@ assert_true "hardening sysctl uses VPN-safe rp_filter = 2" grep -q 'net.ipv4.con
 assert_true "hardening sysctl uses debugger-safe ptrace_scope = 1" grep -q 'kernel.yama.ptrace_scope = 1' airootfs/etc/novaarch/roles.sh
 assert_true "install.sh supports BIOS grub-install" grep -qF 'grub-install --target=i386-pc' airootfs/root/install.sh
 assert_true "install.sh creates GPT BIOS boot partition (ef02)" grep -qF -- '-t 1:ef02' airootfs/root/install.sh
+assert_true "install.sh installs zen-browser-bin" grep -qF 'zen-browser-bin' airootfs/root/install.sh
+assert_true "install.sh sets zen.desktop default" grep -qF 'zen.desktop' airootfs/root/install.sh
+assert_true "install.sh sets BROWSER=" grep -qF 'BROWSER=' airootfs/root/install.sh
+assert_true "install.sh includes gnome-keyring" grep -qE '\bgnome-keyring\b' airootfs/root/install.sh
+assert_true "install.sh includes kernel-modules-hook" grep -qE '\bkernel-modules-hook\b' airootfs/root/install.sh
+assert_true "install.sh includes tlp" grep -qE '\btlp\b' airootfs/root/install.sh
+assert_true "install.sh includes noto-fonts-emoji" grep -qE '\bnoto-fonts-emoji\b' airootfs/root/install.sh
+assert_true "install.sh includes hyprsunset" grep -qE '\bhyprsunset\b' airootfs/root/install.sh
 
 echo "=== 6. Unit tests for roles.sh ==="
 # shellcheck source=../airootfs/etc/novaarch/roles.sh
@@ -162,6 +171,13 @@ assert_false "validate_roles rejects injection" validate_roles "devops;id"
 assert_eq "detect_gpu_vendors generic VM" "" "$(detect_gpu_vendors 'VGA compatible controller: Red Hat Virtio GPU')"
 assert_eq "detect_gpu_vendors AMD" "amd" "$(detect_gpu_vendors 'VGA compatible controller: AMD Radeon RX')"
 assert_eq "detect_gpu_vendors Intel+NVIDIA" "nvidia intel" "$(detect_gpu_vendors $'Intel UHD\nNVIDIA RTX')"
+
+assert_true "base-tech includes atuin" grep -qx atuin < <(role_packages base-tech "")
+assert_true "sysadmin includes remmina" grep -qx remmina < <(role_packages sysadmin "")
+assert_true "devops includes lazydocker" grep -qx lazydocker < <(role_packages devops "")
+assert_true "devops includes incus" grep -qx incus < <(role_packages devops "")
+assert_true "virt-lab includes virtiofsd" grep -qx virtiofsd < <(role_packages virt-lab "")
+assert_true "swe includes tree-sitter-cli" grep -qx tree-sitter-cli < <(role_packages swe "")
 
 echo "=== 7. Unit tests for install.sh helpers ==="
 # shellcheck source=../airootfs/root/install.sh
