@@ -35,8 +35,8 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install archiso, shellcheck, and mkinitcpio
-        run: pacman -Syu --noconfirm archiso shellcheck mkinitcpio
+      - name: Install archiso, shellcheck, mkinitcpio, and jq
+        run: pacman -Syu --noconfirm archiso shellcheck mkinitcpio jq
 
       - name: Run validation and unit tests
         run: REQUIRE_SHELLCHECK=1 ./tests/validate.sh
