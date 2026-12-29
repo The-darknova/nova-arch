@@ -55,6 +55,7 @@ SCRIPTS=(
     airootfs/usr/local/bin/novaarch-role
     airootfs/usr/local/bin/novaarch-snapshot
     airootfs/usr/local/bin/novaarch-security
+    airootfs/usr/local/bin/novaarch-update
     airootfs/usr/local/bin/novaarch-hyprland-session
     tests/validate.sh
 )
@@ -92,7 +93,7 @@ done
 
 echo "=== 4. Live ISO overlay checks ==="
 assert_true "airootfs/root/install.sh is executable" test -x airootfs/root/install.sh
-for tool in novaarch-role novaarch-snapshot novaarch-security; do
+for tool in novaarch-role novaarch-snapshot novaarch-security novaarch-update; do
     assert_true "airootfs/usr/local/bin/$tool is executable" test -x "airootfs/usr/local/bin/$tool"
     assert_true "profiledef.sh sets 0:0:755 for $tool" grep -qF "[\"/usr/local/bin/${tool}\"]=\"0:0:755\"" profiledef.sh
 done
@@ -259,6 +260,40 @@ load_config_file "$tmp_inj_cfg" || true
 assert_false "load_config_file does not execute command substitution" test -e "$sentinel"
 rm -f "$tmp_inj_cfg" "$sentinel"
 
+echo "=== 7b. Unit tests for novaarch-update manifest helpers ==="
+# shellcheck source=../airootfs/usr/local/bin/novaarch-update
+source airootfs/usr/local/bin/novaarch-update
+
+upd_tmp=$(mktemp -d)
+upd_manifest="$upd_tmp/manifest.sha256"
+upd_src="$upd_tmp/src.sh"
+upd_dst="$upd_tmp/dst.sh"
+
+printf 'v1\n' >"$upd_src"
+sync_managed_file "$upd_src" "$upd_dst" 0755 "$upd_manifest" 0 >/dev/null
+assert_eq "initial sync installs file" "v1" "$(cat "$upd_dst")"
+assert_true "initial sync records hash" test -n "$(manifest_get_hash "$upd_manifest" "$upd_dst")"
+
+printf 'v2\n' >"$upd_src"
+sync_managed_file "$upd_src" "$upd_dst" 0755 "$upd_manifest" 0 >/dev/null
+assert_eq "unmodified file auto-updates" "v2" "$(cat "$upd_dst")"
+assert_false "no .novaarch-new on clean update" test -e "${upd_dst}.novaarch-new"
+
+printf 'user-edit\n' >"$upd_dst"
+sync_managed_file "$upd_src" "$upd_dst" 0755 "$upd_manifest" 0 >/dev/null
+assert_eq "user edit preserved when upstream unchanged" "user-edit" "$(cat "$upd_dst")"
+assert_false "no .novaarch-new when upstream unchanged" test -e "${upd_dst}.novaarch-new"
+
+printf 'v3\n' >"$upd_src"
+sync_managed_file "$upd_src" "$upd_dst" 0755 "$upd_manifest" 0 >/dev/null
+assert_eq "user edit preserved when upstream changes" "user-edit" "$(cat "$upd_dst")"
+assert_eq "upstream saved as .novaarch-new" "v3" "$(cat "${upd_dst}.novaarch-new")"
+
+sync_managed_file "$upd_src" "$upd_dst" 0755 "$upd_manifest" 1 >/dev/null
+assert_eq "force overwrites user edit" "v3" "$(cat "$upd_dst")"
+assert_false "force removes .novaarch-new" test -e "${upd_dst}.novaarch-new"
+rm -rf "$upd_tmp"
+
 echo "=== 8. Dotfiles integration checks ==="
 assert_true "novaarch-hyprland-session is executable" test -x airootfs/usr/local/bin/novaarch-hyprland-session
 assert_true "profiledef.sh sets 0:0:755 for novaarch-hyprland-session" grep -qF '["/usr/local/bin/novaarch-hyprland-session"]="0:0:755"' profiledef.sh
@@ -288,19 +323,24 @@ if [[ -f "../my-arch-dotfiles/install.sh" ]]; then
     assert_true "my-arch-dotfiles/install.sh runs cleanly in simulated chroot" env -u WAYLAND_DISPLAY -u HYPRLAND_INSTANCE_SIGNATURE \
         HOME="$dot_tmp" XDG_CONFIG_HOME="$dot_tmp/.config" XDG_STATE_HOME="$dot_tmp/.local/state" \
         ../my-arch-dotfiles/install.sh >/dev/null
-    assert_true "dotfiles linked hypr/hyprland.lua" test -f "$dot_tmp/.config/hypr/hyprland.lua"
-    assert_true "dotfiles linked ghostty/config (replaced pre-existing dir)" test -f "$dot_tmp/.config/ghostty/config"
-    assert_true "dotfiles backed up pre-existing ghostty dir" test -d "$dot_tmp/.config/ghostty.bak"
+    assert_true "dotfiles installed hypr/hyprland.lua" test -f "$dot_tmp/.config/hypr/hyprland.lua"
+    assert_true "dotfiles installed hypr/local.lua" test -f "$dot_tmp/.config/hypr/local.lua"
+    assert_true "dotfiles installed ghostty/config" test -f "$dot_tmp/.config/ghostty/config"
+    assert_true "dotfiles installed ghostty/local.conf" test -f "$dot_tmp/.config/ghostty/local.conf"
     assert_true "waybar/theme.css resolves to state dir" test -f "$dot_tmp/.config/waybar/theme.css"
     assert_true "wofi/theme.css resolves to state dir" test -f "$dot_tmp/.config/wofi/theme.css"
     for sf in theme-name hypr-theme.lua waybar-theme.css wofi-theme.css ghostty-theme.conf kitty-theme.conf mako.conf hyprlock-colors.conf; do
         assert_true "dotfiles generated state/$sf" test -f "$dot_tmp/.local/state/novaarch/current/$sf"
     done
-    bin_count=$(find "$dot_tmp/.local/bin" -maxdepth 1 -type l -executable | wc -l)
-    assert_eq "dotfiles linked all 11 executable helper scripts" "11" "$bin_count"
+    bin_count=$(find "$dot_tmp/.local/bin" -maxdepth 1 -type f -executable | wc -l)
+    assert_eq "dotfiles installed all 11 executable helper scripts as copies" "11" "$bin_count"
+    printf '# user custom\n' >>"$dot_tmp/.config/ghostty/config"
+    printf '# user local\n' >>"$dot_tmp/.config/hypr/local.lua"
     assert_true "my-arch-dotfiles/install.sh is idempotent on second run" env -u WAYLAND_DISPLAY -u HYPRLAND_INSTANCE_SIGNATURE \
         HOME="$dot_tmp" XDG_CONFIG_HOME="$dot_tmp/.config" XDG_STATE_HOME="$dot_tmp/.local/state" \
         ../my-arch-dotfiles/install.sh >/dev/null
+    assert_true "user edit in ghostty/config preserved" grep -q '# user custom' "$dot_tmp/.config/ghostty/config"
+    assert_true "user edit in hypr/local.lua preserved" grep -q '# user local' "$dot_tmp/.config/hypr/local.lua"
     rm -rf "$dot_tmp"
 else
     echo "SKIP: ../my-arch-dotfiles not present alongside repo"

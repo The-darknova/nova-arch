@@ -1,0 +1,301 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Conflict-free updater for Nova Arch:
+# 1. Arch & AUR packages (via yay / paru / pacman)
+# 2. System novaarch-* tools & roles.sh (SHA-256 manifest, preserves user edits as .novaarch-new)
+# 3. Installed role profiles (novaarch-role sync)
+# 4. User dotfiles (~/.dotfiles auto-stash + pull + managed copy sync)
+
+DEFAULT_REPO="https://github.com/The-darknova/nova-arch.git"
+DEFAULT_BRANCH="main"
+PROFILES_CONF="/etc/novaarch/profiles.conf"
+SYSTEM_REPO_DIR="/var/lib/novaarch/repo"
+SYSTEM_MANIFEST="/var/lib/novaarch/system-manifest.sha256"
+
+# --- Pure manifest helpers (sourceable for unit tests) ---
+
+manifest_get_hash() {
+    local manifest="$1"
+    local dst="$2"
+    [[ -f "$manifest" ]] || return 0
+    awk -F'\t' -v p="$dst" '$1 == p { print $2; exit }' "$manifest"
+}
+
+manifest_set_hash() {
+    local manifest="$1"
+    local dst="$2"
+    local hash="$3"
+    local dir tmp
+    dir="$(dirname "$manifest")"
+    mkdir -p "$dir"
+    tmp=$(mktemp "${dir}/.manifest.XXXXXX")
+    if [[ -f "$manifest" ]]; then
+        awk -F'\t' -v p="$dst" '$1 != p { print }' "$manifest" >"$tmp"
+    fi
+    printf '%s\t%s\n' "$dst" "$hash" >>"$tmp"
+    mv "$tmp" "$manifest"
+}
+
+sync_managed_file() {
+    local src="$1"
+    local dst="$2"
+    local mode="$3"
+    local manifest="$4"
+    local force="${5:-0}"
+    local legacy_symlink_root="${6:-}"
+
+    local src_hash recorded_hash dst_hash new_hash
+    src_hash=$(sha256sum "$src" | awk '{print $1}')
+    recorded_hash=$(manifest_get_hash "$manifest" "$dst")
+
+    if [[ -L "$dst" && -n "$legacy_symlink_root" ]]; then
+        local link_target root_real
+        link_target=$(readlink -f "$dst" 2>/dev/null || true)
+        root_real=$(readlink -f "$legacy_symlink_root" 2>/dev/null || true)
+        if [[ -n "$link_target" && -n "$root_real" && "$link_target" == "$root_real/"* ]]; then
+            rm -f "$dst"
+        fi
+    fi
+
+    if [[ ! -e "$dst" || "$force" -eq 1 ]]; then
+        mkdir -p "$(dirname "$dst")"
+        install -m "$mode" "$src" "$dst"
+        rm -f "${dst}.novaarch-new"
+        manifest_set_hash "$manifest" "$dst" "$src_hash"
+        return 0
+    fi
+
+    dst_hash=$(sha256sum "$dst" | awk '{print $1}')
+    if [[ "$dst_hash" == "$src_hash" ]]; then
+        rm -f "${dst}.novaarch-new"
+        manifest_set_hash "$manifest" "$dst" "$src_hash"
+        return 0
+    fi
+
+    if [[ -n "$recorded_hash" && "$dst_hash" == "$recorded_hash" ]]; then
+        install -m "$mode" "$src" "$dst"
+        rm -f "${dst}.novaarch-new"
+        manifest_set_hash "$manifest" "$dst" "$src_hash"
+        printf 'Updated %s\n' "$dst"
+        return 0
+    fi
+
+    # User-edited or unmanaged file: never overwrite.
+    if [[ -z "$recorded_hash" ]]; then
+        manifest_set_hash "$manifest" "$dst" "USER_EDITED"
+    fi
+    if [[ "$recorded_hash" != "$src_hash" ]]; then
+        new_hash=""
+        if [[ -f "${dst}.novaarch-new" ]]; then
+            new_hash=$(sha256sum "${dst}.novaarch-new" | awk '{print $1}')
+        fi
+        if [[ "$new_hash" != "$src_hash" ]]; then
+            install -m "$mode" "$src" "${dst}.novaarch-new"
+            printf 'Preserved user-edited %s (upstream saved as %s.novaarch-new)\n' "$dst" "$dst"
+        fi
+    fi
+}
+
+read_profile_value() {
+    local file="$1"
+    local key="$2"
+    [[ -f "$file" ]] || return 0
+    local line k v
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        [[ -z "$line" || "$line" == \#* || "$line" != *=* ]] && continue
+        k="${line%%=*}"
+        v="${line#*=}"
+        if [[ "$k" == "$key" ]]; then
+            if [[ ${#v} -ge 2 ]]; then
+                if [[ "$v" == \"*\" ]] || [[ "$v" == \'*\' ]]; then
+                    v="${v:1:${#v}-2}"
+                fi
+            fi
+            printf '%s\n' "$v"
+            return 0
+        fi
+    done <"$file"
+}
+
+usage() {
+    cat <<'EOF'
+Usage: novaarch-update [options]
+
+Updates Arch/AUR packages, Nova Arch system tools (conflict-free), installed
+role profiles, and user dotfiles (~/.dotfiles).
+
+Options:
+  --skip-packages      Skip pacman/yay/paru system package upgrade
+  --skip-system        Skip updating /usr/local/bin/novaarch-* and roles.sh
+  --skip-roles         Skip running novaarch-role sync
+  --skip-dotfiles      Skip updating ~/.dotfiles
+  --force-system       Overwrite user-edited system novaarch-* files
+  --force-dotfiles     Overwrite user-edited dotfiles (keeps local.* files)
+  --user <username>    Target user for role group sync
+  -h, --help           Show this help message
+EOF
+}
+
+elevate_run() {
+    if [[ "$EUID" -eq 0 ]]; then
+        "$@"
+    elif [[ -t 0 ]] && command -v sudo >/dev/null 2>&1; then
+        sudo "$@"
+    elif command -v pkexec >/dev/null 2>&1; then
+        pkexec "$@"
+    else
+        printf 'Error: root privileges required (install sudo or pkexec).\n' >&2
+        exit 1
+    fi
+}
+
+run_system_root_step() {
+    local skip_system="$1"
+    local skip_roles="$2"
+    local force_system="$3"
+    local target_user="$4"
+
+    if [[ "$EUID" -ne 0 ]]; then
+        printf 'Error: --system-root-step must run as root.\n' >&2
+        exit 1
+    fi
+
+    if [[ "$skip_system" -eq 0 ]]; then
+        local repo_url branch
+        repo_url=$(read_profile_value "$PROFILES_CONF" "NOVAARCH_REPO")
+        branch=$(read_profile_value "$PROFILES_CONF" "NOVAARCH_BRANCH")
+        repo_url="${repo_url:-$DEFAULT_REPO}"
+        branch="${branch:-$DEFAULT_BRANCH}"
+
+        echo "==> Updating Nova Arch system tools (${branch})..."
+        mkdir -p "$(dirname "$SYSTEM_REPO_DIR")"
+        if [[ -d "${SYSTEM_REPO_DIR}/.git" ]]; then
+            git -C "$SYSTEM_REPO_DIR" remote set-url origin "$repo_url"
+            git -C "$SYSTEM_REPO_DIR" fetch --depth=1 origin "$branch"
+            git -C "$SYSTEM_REPO_DIR" reset --hard FETCH_HEAD
+        else
+            rm -rf "$SYSTEM_REPO_DIR"
+            git clone --depth=1 --branch "$branch" "$repo_url" "$SYSTEM_REPO_DIR"
+        fi
+
+        local src dst mode
+        for entry in \
+            "airootfs/etc/novaarch/roles.sh:/etc/novaarch/roles.sh:0644" \
+            "airootfs/usr/local/bin/novaarch-role:/usr/local/bin/novaarch-role:0755" \
+            "airootfs/usr/local/bin/novaarch-snapshot:/usr/local/bin/novaarch-snapshot:0755" \
+            "airootfs/usr/local/bin/novaarch-security:/usr/local/bin/novaarch-security:0755" \
+            "airootfs/usr/local/bin/novaarch-hyprland-session:/usr/local/bin/novaarch-hyprland-session:0755" \
+            "airootfs/usr/local/bin/novaarch-update:/usr/local/bin/novaarch-update:0755"; do
+            src="${SYSTEM_REPO_DIR}/${entry%%:*}"
+            local rest="${entry#*:}"
+            dst="${rest%%:*}"
+            mode="${rest#*:}"
+            if [[ -f "$src" ]]; then
+                sync_managed_file "$src" "$dst" "$mode" "$SYSTEM_MANIFEST" "$force_system"
+            fi
+        done
+    fi
+
+    if [[ "$skip_roles" -eq 0 && -x /usr/local/bin/novaarch-role ]]; then
+        echo "==> Syncing installed role profiles..."
+        if [[ -n "$target_user" ]]; then
+            /usr/local/bin/novaarch-role sync --user "$target_user"
+        else
+            /usr/local/bin/novaarch-role sync
+        fi
+    fi
+}
+
+main() {
+    local skip_packages=0
+    local skip_system=0
+    local skip_roles=0
+    local skip_dotfiles=0
+    local force_system=0
+    local force_dotfiles=0
+    local system_root_step=0
+    local target_user=""
+
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --skip-packages)    skip_packages=1 ;;
+            --skip-system)      skip_system=1 ;;
+            --skip-roles)       skip_roles=1 ;;
+            --skip-dotfiles)    skip_dotfiles=1 ;;
+            --force-system)     force_system=1 ;;
+            --force-dotfiles)   force_dotfiles=1 ;;
+            --system-root-step) system_root_step=1 ;;
+            --user)
+                shift
+                target_user="${1:-}"
+                ;;
+            -h|--help)
+                usage
+                exit 0
+                ;;
+            *)
+                printf 'Error: unknown option "%s"\n' "$1" >&2
+                usage >&2
+                exit 1
+                ;;
+        esac
+        shift
+    done
+
+    if [[ "$system_root_step" -eq 1 ]]; then
+        run_system_root_step "$skip_system" "$skip_roles" "$force_system" "$target_user"
+        return 0
+    fi
+
+    if [[ -z "$target_user" && "$EUID" -ne 0 ]]; then
+        target_user="${USER:-$(id -un)}"
+    fi
+
+    # 1. System and AUR packages
+    if [[ "$skip_packages" -eq 0 ]]; then
+        echo "==> Updating Arch & AUR packages..."
+        if [[ "$EUID" -ne 0 ]] && command -v yay >/dev/null 2>&1; then
+            yay -Syu
+        elif [[ "$EUID" -ne 0 ]] && command -v paru >/dev/null 2>&1; then
+            paru -Syu
+        else
+            elevate_run pacman -Syu
+        fi
+    fi
+
+    # 2. System novaarch-* tools and role profiles (single elevation)
+    if [[ "$skip_system" -eq 0 || "$skip_roles" -eq 0 ]]; then
+        local -a root_args=(/usr/local/bin/novaarch-update --system-root-step)
+        [[ "$skip_system" -eq 1 ]] && root_args+=(--skip-system)
+        [[ "$skip_roles" -eq 1 ]] && root_args+=(--skip-roles)
+        [[ "$force_system" -eq 1 ]] && root_args+=(--force-system)
+        [[ -n "$target_user" ]] && root_args+=(--user "$target_user")
+        elevate_run "${root_args[@]}"
+    fi
+
+    # 3. User dotfiles (conflict-free managed copies)
+    if [[ "$skip_dotfiles" -eq 0 && "$EUID" -ne 0 && -d "$HOME/.dotfiles/.git" ]]; then
+        echo "==> Updating dotfiles..."
+        if [[ -n "$(git -C "$HOME/.dotfiles" status --porcelain)" ]]; then
+            local stash_msg
+            stash_msg="novaarch-update auto-stash $(date -u +%Y%m%dT%H%M%SZ)"
+            git -C "$HOME/.dotfiles" stash push -u -m "$stash_msg" >/dev/null
+            printf 'Notice: stashed local changes in ~/.dotfiles (%s)\n' "$stash_msg"
+        fi
+        git -C "$HOME/.dotfiles" pull --ff-only
+        if [[ -x "$HOME/.dotfiles/install.sh" ]]; then
+            if [[ "$force_dotfiles" -eq 1 ]]; then
+                "$HOME/.dotfiles/install.sh" --force
+            else
+                "$HOME/.dotfiles/install.sh"
+            fi
+        fi
+    fi
+
+    echo "==> Done."
+}
+
+if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
+    main "$@"
+fi

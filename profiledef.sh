@@ -20,5 +20,6 @@ file_permissions=(
   ["/usr/local/bin/novaarch-role"]="0:0:755"
   ["/usr/local/bin/novaarch-snapshot"]="0:0:755"
   ["/usr/local/bin/novaarch-security"]="0:0:755"
+  ["/usr/local/bin/novaarch-update"]="0:0:755"
   ["/usr/local/bin/novaarch-hyprland-session"]="0:0:755"
 )

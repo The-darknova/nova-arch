@@ -97,6 +97,17 @@ ensure_apparmor_boot_params() {
             printf 'Updated boot entry with AppArmor LSM params: %s\n' "$entry"
         fi
     done
+    if [[ -f /etc/default/grub && -f /boot/grub/grub.cfg ]]; then
+        if ! grep -q 'apparmor=1' /etc/default/grub; then
+            if grep -q '^GRUB_CMDLINE_LINUX=' /etc/default/grub; then
+                sed -i "s|^GRUB_CMDLINE_LINUX=\"\\(.*\\)\"|GRUB_CMDLINE_LINUX=\"\\1 ${lsm_params}\"|" /etc/default/grub
+            else
+                printf 'GRUB_CMDLINE_LINUX="%s"\n' "$lsm_params" >>/etc/default/grub
+            fi
+            grub-mkconfig -o /boot/grub/grub.cfg
+            printf 'Updated GRUB config with AppArmor LSM params.\n'
+        fi
+    fi
 }
 
 current_gpu_vendors() {

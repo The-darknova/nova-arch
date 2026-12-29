@@ -680,14 +680,29 @@ Proceed?" 24 66 || exit 0
     fi
     mkdir -p /mnt/usr/local/bin
     local tool
-    for tool in novaarch-role novaarch-snapshot novaarch-security novaarch-hyprland-session; do
+    for tool in novaarch-role novaarch-snapshot novaarch-security novaarch-update novaarch-hyprland-session; do
         if [[ -f "/usr/local/bin/${tool}" ]]; then
             install -m 755 "/usr/local/bin/${tool}" "/mnt/usr/local/bin/${tool}"
         fi
     done
 
+    mkdir -p /mnt/var/lib/novaarch
+    : >/mnt/var/lib/novaarch/system-manifest.sha256
+    if [[ -f /mnt/etc/novaarch/roles.sh ]]; then
+        printf '/etc/novaarch/roles.sh\t%s\n' "$(sha256sum /mnt/etc/novaarch/roles.sh | awk '{print $1}')" \
+            >>/mnt/var/lib/novaarch/system-manifest.sha256
+    fi
+    for tool in novaarch-role novaarch-snapshot novaarch-security novaarch-update novaarch-hyprland-session; do
+        if [[ -f "/mnt/usr/local/bin/${tool}" ]]; then
+            printf '/usr/local/bin/%s\t%s\n' "$tool" "$(sha256sum "/mnt/usr/local/bin/${tool}" | awk '{print $1}')" \
+                >>/mnt/var/lib/novaarch/system-manifest.sha256
+        fi
+    done
+
     mkdir -p /mnt/etc/novaarch
     cat >/mnt/etc/novaarch/profiles.conf <<PROF
+NOVAARCH_REPO="https://github.com/The-darknova/nova-arch.git"
+NOVAARCH_BRANCH="main"
 NOVAARCH_BOOT_MODE="${boot_mode}"
 NOVAARCH_KERNEL="${kernel}"
 NOVAARCH_FS="${fs}"
@@ -1048,7 +1063,7 @@ MIME
     CLEANUP_ACTIVE=0
     log "Installation completed successfully"
 
-    local done_msg="Installation complete!\n\nPost-install tools:\n  novaarch-role list\n  novaarch-snapshot list\n  novaarch-security status"
+    local done_msg="Installation complete!\n\nPost-install tools:\n  novaarch-update\n  novaarch-role list\n  novaarch-snapshot list\n  novaarch-security status"
     if [[ "$de" == "hyprland" ]]; then
         done_msg+="\n\nRun 'fprintd-enroll' to register your fingerprint."
     fi

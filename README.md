@@ -24,6 +24,7 @@ A lean, Anarchy-style custom Arch Linux live, rescue, and installer ISO built wi
 | `virt-lab` | `off` | `qemu-full`, `libvirt`, `virt-manager`, `dnsmasq`, `edk2-ovmf`, `swtpm` |
 
 ## Post-Install Management CLIs
+- `novaarch-update` - conflict-free updater for Arch/AUR packages (`yay`/`paru`/`pacman`), system `novaarch-*` tools, role profiles, and `~/.dotfiles` (preserves user-edited files and saves upstream versions as `.novaarch-new`)
 - `novaarch-role list | show <role> | install <roles...> | sync` - manage role profiles and `/etc/novaarch/profiles.conf`
 - `novaarch-snapshot list | create <desc> | rollback <id> [--device <dev>] [--yes]` - manage Snapper snapshots and atomic Btrfs `@` rollbacks (works on live system or from rescue ISO)
 - `novaarch-security status | enroll-tpm2 <dev> | setup-secureboot | init-usbguard` - inspect and configure LUKS2/TPM2, Secure Boot (`sbctl`), AppArmor, UFW, sysctl, and USBGuard
