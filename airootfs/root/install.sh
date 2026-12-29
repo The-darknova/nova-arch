@@ -1378,6 +1378,16 @@ MIRRORS
         rm -rf /mnt/usr/share/novaarch/dotfiles
         cp -a /usr/share/novaarch/dotfiles /mnt/usr/share/novaarch/dotfiles
     fi
+    if [[ -d /usr/share/novaarch/themes ]]; then
+        mkdir -p /mnt/usr/share/novaarch
+        rm -rf /mnt/usr/share/novaarch/themes
+        cp -a /usr/share/novaarch/themes /mnt/usr/share/novaarch/themes
+    fi
+    if [[ -d /usr/share/novaarch/wallpapers ]]; then
+        mkdir -p /mnt/usr/share/novaarch
+        rm -rf /mnt/usr/share/novaarch/wallpapers
+        cp -a /usr/share/novaarch/wallpapers /mnt/usr/share/novaarch/wallpapers
+    fi
 
     mkdir -p /mnt/var/lib/novaarch
     : >/mnt/var/lib/novaarch/system-manifest.sha256
@@ -1730,6 +1740,9 @@ GREETD
         fi
         if [[ ! -f "/mnt/home/${username}/.local/state/omarchy/current/theme/shell.toml" && -f /mnt/usr/share/novaarch/omarchy-compat/default/theme/shell.toml ]]; then
             cp /mnt/usr/share/novaarch/omarchy-compat/default/theme/shell.toml "/mnt/home/${username}/.local/state/omarchy/current/theme/shell.toml"
+        fi
+        if [[ ! -e "/mnt/home/${username}/.local/state/omarchy/current/background" && -f /mnt/usr/share/novaarch/wallpapers/01-zero-day.jpg ]]; then
+            ln -sfn /usr/share/novaarch/wallpapers/01-zero-day.jpg "/mnt/home/${username}/.local/state/omarchy/current/background"
         fi
         arch-chroot /mnt chown -R "${username}:${username}" "/home/${username}/.local/state/omarchy"
 

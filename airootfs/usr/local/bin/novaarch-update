@@ -226,6 +226,16 @@ run_system_root_step() {
                 cp -a "${SYSTEM_REPO_DIR}/airootfs/usr/share/novaarch/dotfiles/." /usr/share/novaarch/dotfiles/
             fi
         fi
+        for asset_dir in themes wallpapers; do
+            if [[ -d "${SYSTEM_REPO_DIR}/airootfs/usr/share/novaarch/${asset_dir}" ]]; then
+                mkdir -p "/usr/share/novaarch/${asset_dir}"
+                if command -v rsync >/dev/null 2>&1; then
+                    rsync -a --delete "${SYSTEM_REPO_DIR}/airootfs/usr/share/novaarch/${asset_dir}/" "/usr/share/novaarch/${asset_dir}/"
+                else
+                    cp -a "${SYSTEM_REPO_DIR}/airootfs/usr/share/novaarch/${asset_dir}/." "/usr/share/novaarch/${asset_dir}/"
+                fi
+            fi
+        done
     fi
 
     if [[ "$skip_roles" -eq 0 && -x /usr/local/bin/novaarch-role ]]; then

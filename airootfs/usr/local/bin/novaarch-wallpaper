@@ -16,7 +16,8 @@ collect_dirs() {
         "${NOVAARCH_WALLPAPER_DIR:-}" \
         "$HOME/Pictures/Wallpapers" \
         "$CONFIG_HOME/novaarch/wallpapers" \
-        "$STATE_HOME/omarchy/current/theme/backgrounds"; do
+        "$STATE_HOME/omarchy/current/theme/backgrounds" \
+        "/usr/share/novaarch/wallpapers"; do
         if [[ -n "$d" && -d "$d" ]]; then
             dirs+=("$d")
         fi

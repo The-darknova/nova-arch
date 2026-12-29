@@ -412,9 +412,9 @@ Item {
             Repeater {
               model: [
                 { label: "Zero Day", cmd: "novaarch-theme zero-day" },
+                { label: "Horizon", cmd: "novaarch-theme event-horizon" },
+                { label: "Singularity", cmd: "novaarch-theme singularity" },
                 { label: "Tokyo", cmd: "novaarch-theme tokyo-night" },
-                { label: "Gruvbox", cmd: "novaarch-theme gruvbox" },
-                { label: "Cyan", cmd: "novaarch-theme cyan-dark" },
                 { label: "Wallpaper", cmd: "novaarch-wallpaper pick" }
               ]
               delegate: Rectangle {

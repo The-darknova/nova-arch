@@ -155,8 +155,10 @@ assert_true "install.sh symlinks resolv.conf to systemd-resolved stub" grep -qF 
 assert_true "install.sh has bootctl --no-variables fallback" grep -qF 'bootctl --no-variables install' airootfs/root/install.sh
 assert_false "install.sh does not overwrite PAM header with 1i" grep -qF '1i auth sufficient pam_fprintd.so' airootfs/root/install.sh
 assert_true "install.sh excludes debug AUR packages" grep -qF '*-debug-*' airootfs/root/install.sh
+# shellcheck disable=SC2016
 assert_false "install.sh does not unconditionally install linux-firmware metapackage" grep -qE 'base "\$kernel" linux-firmware\b' airootfs/root/install.sh
 assert_true "install.sh uses cryptsetup open --type luks2 --key-file=-" grep -qF 'cryptsetup open --type luks2 --key-file=-' airootfs/root/install.sh
+# shellcheck disable=SC2016
 assert_false "install.sh does not pass trailing - to cryptsetup open" grep -qF 'cryptsetup open "$part_root" cryptroot -' airootfs/root/install.sh
 assert_true "install.sh calls ensure_pacman_keyring" grep -qE '^\s*ensure_pacman_keyring$' airootfs/root/install.sh
 assert_true "install.sh waits for /dev/mapper/cryptroot" grep -qF 'wait_for_block_device /dev/mapper/cryptroot' airootfs/root/install.sh
@@ -365,6 +367,8 @@ assert_true "novaarch-hyprland-session exports OMARCHY_PATH" grep -q 'export OMA
 assert_true "bundled dotfiles install.sh is executable" test -x airootfs/usr/share/novaarch/dotfiles/install.sh
 assert_true "profiledef.sh sets 0:0:755 for bundled dotfiles install.sh" grep -qF '["/usr/share/novaarch/dotfiles/install.sh"]="0:0:755"' profiledef.sh
 assert_true "install.sh copies bundled dotfiles to /mnt" grep -qF 'cp -a /usr/share/novaarch/dotfiles /mnt/usr/share/novaarch/dotfiles' airootfs/root/install.sh
+assert_true "install.sh copies bundled themes to /mnt" grep -qF 'cp -a /usr/share/novaarch/themes /mnt/usr/share/novaarch/themes' airootfs/root/install.sh
+assert_true "install.sh copies bundled wallpapers to /mnt" grep -qF 'cp -a /usr/share/novaarch/wallpapers /mnt/usr/share/novaarch/wallpapers' airootfs/root/install.sh
 assert_true "novaarch-update syncs bundled dotfiles" grep -qF '/usr/share/novaarch/dotfiles/' airootfs/usr/local/bin/novaarch-update
 assert_true "greetd launches novaarch-hyprland-session" grep -q '/usr/local/bin/novaarch-hyprland-session' airootfs/root/install.sh
 
@@ -533,6 +537,24 @@ done
 assert_true "dotfiles generated omarchy colors.toml" test -f "$dot_tmp/.local/state/omarchy/current/theme/colors.toml"
 assert_true "dotfiles generated omarchy shell.toml" test -f "$dot_tmp/.local/state/omarchy/current/theme/shell.toml"
 assert_true "novaarch-theme supports --from-wallpaper" grep -qF -- '--from-wallpaper' "$DOTFILES_BUNDLED/bin/novaarch-theme"
+# Starter themes & wallpapers checks (15 curated themes + paired wallpapers)
+STARTER_THEMES=(
+    01-zero-day 02-nova-fracture 03-nova-protocol 04-event-horizon 05-singularity
+    06-deep-cosmos 07-tokyo-night 08-gruvbox 09-cyan-dark 10-catppuccin-mocha
+    11-nord-frost 12-everforest 13-blood-moon 14-amber-terminal 15-monochrome-noir
+)
+theme_tmp=$(mktemp -d)
+for entry in "${STARTER_THEMES[@]}"; do
+    slug="${entry#??-}"
+    assert_true "starter theme $slug.env exists" test -s "airootfs/usr/share/novaarch/themes/${slug}.env"
+    assert_true "starter wallpaper $entry.jpg exists" test -s "airootfs/usr/share/novaarch/wallpapers/${entry}.jpg"
+    assert_true "novaarch-theme applies $slug" env HOME="$theme_tmp" XDG_STATE_HOME="$theme_tmp/.local/state" \
+        NOVAARCH_THEMES_DIR="$ROOT_DIR/airootfs/usr/share/novaarch/themes" \
+        "$DOTFILES_BUNDLED/bin/novaarch-theme" --no-reload "$slug" >/dev/null
+done
+assert_true "starter theme generated colors.toml" test -s "$theme_tmp/.local/state/omarchy/current/theme/colors.toml"
+assert_true "starter theme generated shell.toml" test -s "$theme_tmp/.local/state/omarchy/current/theme/shell.toml"
+rm -rf "$theme_tmp"
 bin_count=$(find "$dot_tmp/.local/bin" -maxdepth 1 -type f -executable | wc -l)
 assert_eq "dotfiles installed all 11 executable helper scripts as copies" "11" "$bin_count"
 printf '# user custom\n' >>"$dot_tmp/.config/ghostty/config"
