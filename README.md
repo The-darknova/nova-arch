@@ -33,7 +33,7 @@ A lean, Anarchy-style custom Arch Linux live, rescue, and installer ISO built wi
 - `novaarch-bar use <id> | reset | position | background | put | move | set | get` - configure `~/.config/omarchy/shell.json` bar layout and widget options
 - `novaarch-osd volume | mic | brightness | media <action> | text <icon> <msg>` - trigger Quickshell floating OSD pills (`omarchy.osd`) with `notify-send` fallback
 - `novaarch-wallpaper pick | random | set <image> | current` - wallpaper carousel (`image-picker`) + live `matugen` palette sync across Quickshell, Hyprland, and terminals
-- `novaarch-trigger toggle | capture | reminder | share | hardware | test` - Omarchy-style triggers (`SUPER + SHIFT + X`): stay-awake/allow-sleep, DND, nightlight, screensaver, animations, OCR text (`SUPER + ALT + O`), QR scan (`SUPER + ALT + Q`), screenshots/screenrecord, reminders, share, display/touchpad toggles, and speed tests
+- `novaarch-trigger toggle | capture | reminder | share | hardware | test` - Omarchy-style triggers (`SUPER + CTRL + O` toggle, `SUPER + SHIFT + S` capture, `SUPER + CTRL + H` hardware, `SUPER + CTRL + S` share, `SUPER + CTRL + R` reminders, `SUPER + CTRL + PRINT` OCR)
 
 ## Structure
 - `profiledef.sh` - ISO metadata, compression, and file permissions

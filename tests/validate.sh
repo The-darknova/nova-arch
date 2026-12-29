@@ -565,6 +565,13 @@ done
 assert_true "dotfiles generated omarchy colors.toml" test -f "$dot_tmp/.local/state/omarchy/current/theme/colors.toml"
 assert_true "dotfiles generated omarchy shell.toml" test -f "$dot_tmp/.local/state/omarchy/current/theme/shell.toml"
 assert_true "novaarch-theme supports --from-wallpaper" grep -qF -- '--from-wallpaper' "$DOTFILES_BUNDLED/bin/novaarch-theme"
+assert_true "keybinds match Omarchy SUPER+SPACE root menu" grep -qF 'rootmenu' "$DOTFILES_BUNDLED/.config/hypr/keybinds.lua"
+assert_true "keybinds match Omarchy SUPER+ALT+SPACE apps" grep -qF 'ALT + SPACE' "$DOTFILES_BUNDLED/.config/hypr/keybinds.lua"
+assert_true "keybinds match Danny SUPER+SHIFT+S capture menu" grep -qF 'trigger.capture' "$DOTFILES_BUNDLED/.config/hypr/keybinds.lua"
+assert_true "keybinds match Omarchy SUPER+CTRL+O toggle menu" grep -qF 'trigger.toggle' "$DOTFILES_BUNDLED/.config/hypr/keybinds.lua"
+assert_true "keybinds match Omarchy SUPER+CTRL+I idle toggle" grep -qF 'novaarch-trigger toggle idle' "$DOTFILES_BUNDLED/.config/hypr/keybinds.lua"
+assert_true "keybinds match Omarchy SUPER+CTRL+R reminder" grep -qF 'novaarch-trigger reminder -i' "$DOTFILES_BUNDLED/.config/hypr/keybinds.lua"
+assert_true "keybinds match Omarchy SUPER+CTRL+PRINT OCR" grep -qF 'novaarch-trigger capture text' "$DOTFILES_BUNDLED/.config/hypr/keybinds.lua"
 # Starter themes & wallpapers checks (15 curated themes + paired wallpapers)
 STARTER_THEMES=(
     01-zero-day 02-nova-fracture 03-nova-protocol 04-event-horizon 05-singularity

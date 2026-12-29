@@ -13,23 +13,28 @@ cat <<'EOF'
    Welcome to Nova Arch (Omarchy-lite)
 ========================================
 
-Quick Keybinds:
-  SUPER + Enter       Terminal (Ghostty)
-  SUPER + Space       App launcher (wofi)
-  SUPER + W / Q       Smart close window (protected apps prompt)
-  SUPER + V           Clipboard history (cliphist + wofi)
-  SUPER + D / M / S   Scratchpads (Discord / Spotify / General)
-  SUPER + L           Toggle scrolling / dwindle layout
-  SUPER + T           Toggle floating window
-  SUPER + P           Display switcher
-  SUPER + SHIFT + P   Package manager (novaarch-pkg)
-  SUPER + SHIFT + T   System monitor (btop)
-  SUPER + E           File manager (Flea GUI)
-  SUPER + SHIFT + E   File manager (Flea TUI)
-  SUPER + CTRL + T    Theme switcher (novaarch-theme)
-  SUPER + CTRL + L    Lock screen (hyprlock)
-  SUPER + Escape      Power menu
-  ALT + Space         Switch keyboard layout (US / FR)
+Quick Keybinds (Omarchy-aligned):
+  SUPER + Space          Root menu (apps, themes, triggers, system)
+  SUPER + Alt + Space    App launcher
+  SUPER + Return         Terminal (Ghostty)
+  SUPER + W / Q          Smart close window
+  SUPER + V              Clipboard history
+  SUPER + N              Notification center
+  SUPER + Shift + S      Capture menu (screenshot, record, OCR, QR)
+  SUPER + Ctrl + O       Toggle menu (stay awake, DND, nightlight)
+  SUPER + Ctrl + H       Hardware menu (display, touchpad)
+  SUPER + Ctrl + S       Share menu (QR, LocalSend, LAN)
+  SUPER + Ctrl + R       Set reminder (Ctrl+Alt+R show, Shift+Ctrl+R clear)
+  SUPER + Ctrl + Print   OCR text capture
+  SUPER + Ctrl + I       Stay awake / allow sleep
+  SUPER + Shift + Ctrl+D Dashboard & control center
+  SUPER + Shift + G      Plugin & widget manager
+  SUPER + Ctrl + T / W   Themes / wallpaper carousel
+  SUPER + Ctrl + L       Lock screen
+  SUPER + Escape         Power / system menu
+  SUPER + D / M / S      Scratchpads (Discord / Spotify / General)
+  SUPER + P / U          Display switcher / jump to workspace
+  ALT + Space            Switch keyboard layout (US / FR)
 
 EOF
 
