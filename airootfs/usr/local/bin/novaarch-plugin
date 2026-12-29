@@ -260,7 +260,7 @@ cmd_add() {
     tmpdir=$(mktemp -d)
     local staged="${tmpdir}/plugin"
     if [[ -d "$source" ]]; then
-        cp -r "$source" "$staged"
+        cp -R "$source" "$staged"
     else
         if ! GIT_TERMINAL_PROMPT=0 git clone --depth=1 "$source" "$staged"; then
             rm -rf "$tmpdir"

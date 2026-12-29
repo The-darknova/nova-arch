@@ -175,10 +175,12 @@ detect_firmware_packages() {
         fw+=(linux-firmware-amd)
     fi
 
+    local intel_pci
+    intel_pci=$(grep -iE '\bintel\b' <<<"$pci_info" || true)
     if grep -qiE '\bintel\b' <<<"$gpu_lines" \
-        || { grep -iE 'network controller' <<<"$pci_info" | grep -qiE '\bintel\b'; } \
-        || { grep -iE '\bintel\b' <<<"$pci_info" | grep -qiE 'quickassist|omni-path|e8[0-9]{2}|8255[0-9]|pro/100\b'; } \
-        || { (( is_vm == 0 )) && grep -iE '\bintel\b' <<<"$pci_info" | grep -qiE 'smart sound|cavs|multimedia audio|processing accelerators|ipu|npu'; } \
+        || grep -qiE 'network controller' <<<"$intel_pci" \
+        || grep -qiE 'quickassist|omni-path|e8[0-9]{2}|8255[0-9]|pro/100\b' <<<"$intel_pci" \
+        || { (( is_vm == 0 )) && grep -qiE 'smart sound|cavs|multimedia audio|processing accelerators|ipu|npu' <<<"$intel_pci"; } \
         || grep -qiE '(8087:|intel corp)' <<<"$usb_info" \
         || grep -qE '^(i915|xe|iwlwifi|btintel|ice|e100|snd_sof_pci_intel|intel_ipu|intel_vpu|qat_)' <<<"$loaded_modules"; then
         fw+=(linux-firmware-intel)
