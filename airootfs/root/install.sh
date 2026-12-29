@@ -823,6 +823,17 @@ main() {
         pkgs+=("${role_pkgs[@]}")
     fi
 
+    # Ensure active pacman mirrors exist before pacstrap
+    if ! grep -qE '^\s*Server\s*=' /etc/pacman.d/mirrorlist 2>/dev/null; then
+        mkdir -p /etc/pacman.d
+        cat >/etc/pacman.d/mirrorlist <<'MIRRORS'
+Server = https://geo.mirror.pkgbuild.com/$repo/os/$arch
+Server = https://fastly.mirror.pkgbuild.com/$repo/os/$arch
+Server = https://mirror.rackspace.com/archlinux/$repo/os/$arch
+Server = https://mirrors.kernel.org/archlinux/$repo/os/$arch
+MIRRORS
+    fi
+
     # Deduplicate package list
     local -a unique_pkgs=()
     mapfile -t unique_pkgs < <(printf '%s\n' "${pkgs[@]}" | sort -u)
@@ -927,9 +938,6 @@ if [[ "$DE" == "hyprland" ]]; then
     if [[ -f /etc/nsswitch.conf ]] && ! grep -q 'mdns_minimal' /etc/nsswitch.conf; then
         sed -i 's/\bresolve\b/mdns_minimal [NOTFOUND=return] resolve/' /etc/nsswitch.conf
     fi
-fi
-if [[ "$DE" == "hyprland" ]]; then
-    systemctl enable bluetooth.service 2>/dev/null || true
 fi
 
 # Configure UFW safely for first boot (enabling UFW directly fails inside chroot)

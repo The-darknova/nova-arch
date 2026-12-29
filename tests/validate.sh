@@ -109,6 +109,7 @@ assert_true "efiboot entry uses archisosearchuuid=%ARCHISO_UUID%" grep -q 'archi
 assert_false "linux.preset does not set ALL_config" grep -qE '^\s*ALL_config=' airootfs/etc/mkinitcpio.d/linux.preset
 assert_false "linux.preset does not set archiso_config" grep -qE '^\s*archiso_config=' airootfs/etc/mkinitcpio.d/linux.preset
 assert_true "archiso.conf defines archiso hook" grep -qE '^HOOKS=.*\barchiso\b' airootfs/etc/mkinitcpio.conf.d/archiso.conf
+assert_true "mirrorlist has active HTTPS server" grep -qE '^Server = https://' airootfs/etc/pacman.d/mirrorlist
 
 echo "=== 5. Static regression checks ==="
 assert_false "no obsolete nvidia-dkms" grep -qE '\bnvidia-dkms\b' airootfs/root/install.sh
