@@ -105,10 +105,14 @@ cmd_setup_secureboot() {
     sbctl enroll-keys -m
     local kernel_img
     for kernel_img in /boot/vmlinuz-*; do
-        [[ -f "$kernel_img" ]] && sbctl sign -s "$kernel_img"
+        if [[ -f "$kernel_img" ]]; then
+            sbctl sign -s "$kernel_img"
+        fi
     done
     for efi in /boot/EFI/systemd/systemd-bootx64.efi /boot/EFI/BOOT/BOOTX64.EFI; do
-        [[ -f "$efi" ]] && sbctl sign -s "$efi"
+        if [[ -f "$efi" ]]; then
+            sbctl sign -s "$efi"
+        fi
     done
     sbctl verify || true
 }

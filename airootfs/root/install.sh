@@ -198,9 +198,190 @@ log() {
     printf '[%s] %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" >>"$LOG_FILE"
 }
 
+# --- Adaptive Zero-Day TUI Palette & Centered Layout ---
+
+ui_init_colors() {
+    if [[ "${TERM:-linux}" == "linux" ]]; then
+        C_ACCENT="5"
+        C_CYAN="6"
+        C_TEXT="7"
+        C_MUTED="8"
+        C_GREEN="2"
+        C_RED="1"
+        C_YELLOW="3"
+        C_SEL_BG="5"
+        C_SEL_FG="0"
+    else
+        C_ACCENT="#9e6bff"
+        C_CYAN="#26d4eb"
+        C_TEXT="#e2e6f5"
+        C_MUTED="#5e5f80"
+        C_GREEN="#26e084"
+        C_RED="#eb3b5a"
+        C_YELLOW="#e0b85c"
+        C_SEL_BG="#9e6bff"
+        C_SEL_FG="#08080f"
+    fi
+}
+
+ui_calc_layout() {
+    UI_COLS=$(tput cols 2>/dev/null || echo 80)
+    UI_LINES=$(tput lines 2>/dev/null || echo 24)
+    [[ "$UI_COLS" =~ ^[0-9]+$ ]] || UI_COLS=80
+    [[ "$UI_LINES" =~ ^[0-9]+$ ]] || UI_LINES=24
+
+    if (( UI_COLS >= 70 )); then
+        UI_BOX_W=66
+    elif (( UI_COLS >= 44 )); then
+        UI_BOX_W=$(( UI_COLS - 4 ))
+    else
+        UI_BOX_W=40
+    fi
+
+    UI_PAD_L=$(( (UI_COLS - UI_BOX_W) / 2 ))
+    (( UI_PAD_L < 0 )) && UI_PAD_L=0
+    UI_INNER_PAD=$(( UI_PAD_L + 2 ))
+}
+
+ui_vpad() {
+    local content_h="${1:-18}"
+    local pad=$(( (UI_LINES - content_h) / 2 ))
+    (( pad < 1 )) && pad=1
+    (( pad > 8 )) && pad=8
+    local i
+    for (( i = 0; i < pad; i++ )); do
+        printf '\n'
+    done
+}
+
+ui_load_brand_assets() {
+    local icon_path="" logo_path="" candidate
+    for candidate in "${INSTALL_SCRIPT_DIR}/../etc/novaarch" "/etc/novaarch"; do
+        if [[ -f "${candidate}/icon.txt" && -f "${candidate}/logo.txt" ]]; then
+            icon_path="${candidate}/icon.txt"
+            logo_path="${candidate}/logo.txt"
+            break
+        fi
+    done
+
+    if [[ -n "$icon_path" ]]; then
+        UI_ICON=$(cat "$icon_path")
+        UI_LOGO=$(cat "$logo_path")
+    else
+        UI_ICON=$'      /\\\n     /  \\\n  /\\/ /\\ \\/\\\n <   <  >   >\n  \\/\\/ \\/ /\\/\n     \\  /\n      \\/'
+        UI_LOGO=$'NOVA ARCH\nMinimal Tech Powerhouse'
+    fi
+}
+
+ui_render_splash_card() {
+    ui_init_colors
+    ui_calc_layout
+    ui_load_brand_assets
+    local left right header
+    left=$(gum style --foreground "$C_CYAN" --bold "$UI_ICON")
+    right=$(gum style --foreground "$C_ACCENT" --bold "$UI_LOGO")
+    header=$(gum join --horizontal --align center "$left" "   " "$right")
+    gum style --border double --border-foreground "$C_ACCENT" \
+        --padding "1 3" --align center --width "$UI_BOX_W" --margin "0 $UI_PAD_L" \
+        "$header"
+}
+
+ui_intro_splash() {
+    ui_init_colors
+    ui_calc_layout
+    clear 2>/dev/null || true
+    ui_vpad 14
+    ui_render_splash_card
+    printf '\n'
+    gum style --foreground "$C_MUTED" --align center --width "$UI_BOX_W" --margin "0 $UI_PAD_L" \
+        "Minimal Tech Powerhouse  |  Arch Linux + Hyprland"
+    read -r -t 0.7 -n 1 -s || true
+}
+
+ui_status_bar() {
+    local boot_mode="$1"
+    local gpu_vendors="${2:-generic}"
+    local net_state="Offline"
+    local net_color="$C_YELLOW"
+    if curl -fsS --max-time 2 https://archlinux.org >/dev/null 2>&1; then
+        net_state="Online"
+        net_color="$C_GREEN"
+    fi
+    local status_text
+    status_text="Boot: ${boot_mode^^}   |   GPU: ${gpu_vendors:-generic}   |   Network: ${net_state}"
+    gum style --foreground "$net_color" --align center --width "$UI_BOX_W" --margin "0 $UI_PAD_L" \
+        "$status_text"
+}
+
+ui_progress_bar() {
+    local step="$1"
+    local total="$2"
+    local label="$3"
+    local width=18
+    local filled=$(( step * width / total ))
+    local empty=$(( width - filled ))
+    local bar="" i
+    for (( i = 0; i < filled; i++ )); do bar+="="; done
+    for (( i = 0; i < empty; i++ )); do bar+="-"; done
+    gum style --border rounded --border-foreground "$C_ACCENT" \
+        --foreground "$C_TEXT" --bold --align center \
+        --width "$UI_BOX_W" --margin "0 $UI_PAD_L" --padding "0 1" \
+        "Step ${step}/${total}  [${bar}]  ${label}"
+}
+
+ui_screen() {
+    local boot_mode="$1"
+    local gpu_vendors="${2:-generic}"
+    local step="${3:-}"
+    local total="${4:-}"
+    local label="${5:-}"
+
+    ui_init_colors
+    ui_calc_layout
+    clear 2>/dev/null || true
+
+    if [[ -z "$step" ]]; then
+        ui_vpad 22
+        ui_render_splash_card
+        ui_status_bar "$boot_mode" "$gpu_vendors"
+        printf '\n'
+    else
+        ui_vpad 18
+        gum style --border double --border-foreground "$C_ACCENT" \
+            --foreground "$C_CYAN" --bold --align center \
+            --width "$UI_BOX_W" --margin "0 $UI_PAD_L" \
+            "<>  NOVA ARCH INSTALLER  <>"
+        ui_status_bar "$boot_mode" "$gpu_vendors"
+        ui_progress_bar "$step" "$total" "$label"
+        printf '\n'
+    fi
+}
+
+ui_phase() {
+    local step="$1"
+    local total="$2"
+    local label="$3"
+    if [[ "${NON_INTERACTIVE:-0}" -eq 0 ]] && command -v gum >/dev/null 2>&1; then
+        ui_init_colors
+        ui_calc_layout
+        printf '\n'
+        gum style --border rounded --border-foreground "$C_CYAN" \
+            --foreground "$C_CYAN" --bold --padding "0 2" \
+            --width "$UI_BOX_W" --margin "0 $UI_PAD_L" \
+            "[${step}/${total}]  ${label}"
+    else
+        printf '[%s/%s] %s\n' "$step" "$total" "$label"
+    fi
+}
+
 die() {
     if [[ "${NON_INTERACTIVE:-0}" -eq 0 ]] && command -v gum >/dev/null 2>&1; then
-        gum style --border normal --border-foreground 1 --foreground 1 --padding "0 2" "Error: $1" >&2
+        ui_init_colors
+        ui_calc_layout
+        printf '\n' >&2
+        gum style --border double --border-foreground "$C_RED" --foreground "$C_RED" \
+            --padding "0 2" --width "$UI_BOX_W" --margin "0 $UI_PAD_L" --align center \
+            "Error: $1" >&2
     else
         printf 'Error: %s\n' "$1" >&2
     fi
@@ -218,26 +399,6 @@ cleanup() {
     fi
 }
 
-ui_banner() {
-    local boot_mode="$1"
-    local gpu_vendors="${2:-generic}"
-    local net_state="Offline"
-    if curl -fsS --max-time 2 https://archlinux.org >/dev/null 2>&1; then
-        net_state="Online"
-    fi
-    clear 2>/dev/null || true
-    gum style --border normal --border-foreground 5 --foreground 7 --bold --padding "0 2" \
-        "NOVA ARCH INSTALLER"
-    gum style --foreground 7 --faint \
-        "Boot: ${boot_mode^^} | GPU: ${gpu_vendors:-generic} | Network: ${net_state}"
-    printf '\n'
-}
-
-ui_step() {
-    printf '\n'
-    gum style --foreground 5 --bold "==> $1"
-}
-
 ui_input_validated() {
     local prompt="$1"
     local default="$2"
@@ -246,12 +407,20 @@ ui_input_validated() {
     local value
 
     while true; do
-        value=$(gum input --header "$prompt" --value "$default" --cursor.foreground 5 --prompt "> ") || return 1
+        value=$(gum input \
+            --header "$prompt" \
+            --value "$default" \
+            --width "$((UI_BOX_W - 6))" \
+            --padding "0 $UI_INNER_PAD" \
+            --header.foreground "$C_ACCENT" \
+            --prompt.foreground "$C_CYAN" \
+            --cursor.foreground "$C_CYAN" \
+            --prompt "> ") || return 1
         if "$validator" "$value"; then
             printf '%s' "$value"
             return 0
         fi
-        gum style --foreground 1 "  $errmsg"
+        gum style --foreground "$C_RED" --padding "0 $UI_INNER_PAD" "$errmsg"
     done
 }
 
@@ -260,23 +429,43 @@ ui_password_confirmed() {
     local p1 p2
 
     while true; do
-        p1=$(gum input --password --header "Enter $label:" --cursor.foreground 5 --prompt "> ") || return 1
+        p1=$(gum input --password \
+            --header "Enter $label:" \
+            --width "$((UI_BOX_W - 6))" \
+            --padding "0 $UI_INNER_PAD" \
+            --header.foreground "$C_ACCENT" \
+            --prompt.foreground "$C_CYAN" \
+            --cursor.foreground "$C_CYAN" \
+            --prompt "> ") || return 1
         if [[ -z "$p1" ]]; then
-            gum style --foreground 1 "  $label cannot be empty."
+            gum style --foreground "$C_RED" --padding "0 $UI_INNER_PAD" "$label cannot be empty."
             continue
         fi
-        p2=$(gum input --password --header "Confirm $label:" --cursor.foreground 5 --prompt "> ") || return 1
+        p2=$(gum input --password \
+            --header "Confirm $label:" \
+            --width "$((UI_BOX_W - 6))" \
+            --padding "0 $UI_INNER_PAD" \
+            --header.foreground "$C_ACCENT" \
+            --prompt.foreground "$C_CYAN" \
+            --cursor.foreground "$C_CYAN" \
+            --prompt "> ") || return 1
         if [[ "$p1" == "$p2" ]]; then
             printf '%s' "$p1"
             return 0
         fi
-        gum style --foreground 1 "  Entries did not match. Please try again."
+        gum style --foreground "$C_RED" --padding "0 $UI_INNER_PAD" "Entries did not match. Please try again."
     done
 }
 
 ensure_online_interactive() {
     while ! curl -fsS --max-time 5 https://archlinux.org >/dev/null 2>&1; do
-        if gum confirm --default=true --affirmative="Open Wi-Fi / Network (nmtui)" --negative="Cancel" \
+        if gum confirm --default=true \
+            --padding "0 $UI_INNER_PAD" \
+            --prompt.foreground "$C_TEXT" \
+            --selected.background "$C_SEL_BG" \
+            --selected.foreground "$C_SEL_FG" \
+            --affirmative="Open Wi-Fi / Network (nmtui)" \
+            --negative="Cancel" \
             "No internet connection detected. Open network setup?"; then
             nmtui || true
         else
@@ -298,7 +487,12 @@ detect_default_timezone() {
 
 choose_keymap() {
     local choice
-    choice=$(gum choose --header "Select keyboard layout:" --cursor "> " --cursor.foreground 5 \
+    choice=$(gum choose \
+        --header "Select keyboard layout:" \
+        --cursor "> " \
+        --padding "0 $UI_INNER_PAD" \
+        --header.foreground "$C_ACCENT" \
+        --cursor.foreground "$C_CYAN" \
         "us" "fr" "de" "uk" "es" "ca" "Other...") || return 1
     if [[ "$choice" == "Other..." ]]; then
         choice=$(ui_input_validated \
@@ -314,15 +508,27 @@ choose_keymap() {
 choose_timezone() {
     local detected
     detected=$(detect_default_timezone)
-    if gum confirm --default=true "Use detected timezone: ${detected}?"; then
+    if gum confirm --default=true \
+        --padding "0 $UI_INNER_PAD" \
+        --prompt.foreground "$C_TEXT" \
+        --selected.background "$C_SEL_BG" \
+        --selected.foreground "$C_SEL_FG" \
+        "Use detected timezone: ${detected}?"; then
         printf '%s' "$detected"
         return 0
     fi
     local -a zones=()
-    mapfile -t zones < <(find /usr/share/zoneinfo -type f ! -path '*/right/*' ! -path '*/posix/*' -printf '%P\n' 2>/dev/null | grep -E '/' | sort)
+    mapfile -t zones < <({ printf 'UTC\n'; find /usr/share/zoneinfo -type f ! -path '*/right/*' ! -path '*/posix/*' -printf '%P\n' 2>/dev/null | grep -E '/'; } | sort -u)
     if [[ ${#zones[@]} -gt 0 ]]; then
         local picked
-        picked=$(printf '%s\n' "${zones[@]}" | gum filter --header "Select timezone:" --placeholder "Search (e.g. Africa/Lome, UTC)..." --height 12) || return 1
+        picked=$(printf '%s\n' "${zones[@]}" | gum filter \
+            --header "Select timezone:" \
+            --placeholder "Search (e.g. Africa/Lome, UTC)..." \
+            --width "$((UI_BOX_W - 6))" \
+            --height 10 \
+            --padding "0 $UI_INNER_PAD" \
+            --header.foreground "$C_ACCENT" \
+            --match.foreground "$C_CYAN") || return 1
         if [[ -n "$picked" ]] && validate_timezone "$picked"; then
             printf '%s' "$picked"
             return 0
@@ -354,13 +560,15 @@ choose_roles() {
 
     local raw
     raw=$(gum choose --no-limit --height 10 \
-        --header "Select tech role profiles (Space to toggle, Enter to continue):" \
+        --header "Select role profiles (Space to toggle, Enter to continue):" \
         --cursor "> " \
         --cursor-prefix "[ ] " \
         --selected-prefix "[x] " \
         --unselected-prefix "[ ] " \
-        --cursor.foreground 5 \
-        --selected.foreground 5 \
+        --padding "0 $UI_INNER_PAD" \
+        --header.foreground "$C_ACCENT" \
+        --cursor.foreground "$C_CYAN" \
+        --selected.foreground "$C_CYAN" \
         --selected="$selected_csv" \
         "${options[@]}") || return 1
 
@@ -507,11 +715,17 @@ main() {
     else
         local gpu_preview
         gpu_preview=$(detect_gpu_vendors "$(lspci | grep -iE 'vga|3d' || true)")
+        ui_intro_splash
 
         while true; do
-            ui_banner "$boot_mode" "$gpu_preview"
+            ui_screen "$boot_mode" "$gpu_preview"
             local action
-            action=$(gum choose --header "Welcome to Nova Arch. Choose an option:" --cursor "> " --cursor.foreground 5 \
+            action=$(gum choose \
+                --header "Choose an action:" \
+                --cursor "> " \
+                --padding "0 $UI_INNER_PAD" \
+                --header.foreground "$C_ACCENT" \
+                --cursor.foreground "$C_CYAN" \
                 "Quick Install (Recommended) - 5-step Omarchy-style setup" \
                 "Custom Install - Full control (kernel, filesystem, desktop, SSH)" \
                 "Configure Network / Wi-Fi (nmtui)" \
@@ -539,11 +753,15 @@ main() {
             esac
 
             local mode="quick"
-            [[ "$action" == Custom* ]] && mode="custom"
+            local total_steps=5
+            if [[ "$action" == Custom* ]]; then
+                mode="custom"
+                total_steps=7
+            fi
 
             ensure_online_interactive || continue
 
-            # 1. Select target disk
+            # Step 1: Target disk
             local -a disk_options=()
             local line dev size model
             while IFS= read -r line; do
@@ -555,9 +773,14 @@ main() {
 
             [[ ${#disk_options[@]} -gt 0 ]] || die "No suitable disks found."
 
-            ui_step "Target Disk"
+            ui_screen "$boot_mode" "$gpu_preview" 1 "$total_steps" "Target Disk"
             local disk_choice
-            disk_choice=$(gum choose --header "Select target disk (WILL BE WIPED):" --cursor "> " --cursor.foreground 5 \
+            disk_choice=$(gum choose \
+                --header "Select target disk (WILL BE WIPED):" \
+                --cursor "> " \
+                --padding "0 $UI_INNER_PAD" \
+                --header.foreground "$C_ACCENT" \
+                --cursor.foreground "$C_CYAN" \
                 "${disk_options[@]}") || continue
             disk=$(awk '{print $1}' <<<"$disk_choice")
 
@@ -571,23 +794,39 @@ main() {
             install_yay="yes"
             install_flea="no"
 
+            local step_idx=2
             if [[ "$mode" == "custom" ]]; then
-                ui_step "System Options"
+                ui_screen "$boot_mode" "$gpu_preview" "$step_idx" "$total_steps" "System Options"
                 local kernel_choice fs_choice de_choice
-                kernel_choice=$(gum choose --header "Select kernel:" --cursor "> " --cursor.foreground 5 \
+                kernel_choice=$(gum choose \
+                    --header "Select kernel:" \
+                    --cursor "> " \
+                    --padding "0 $UI_INNER_PAD" \
+                    --header.foreground "$C_ACCENT" \
+                    --cursor.foreground "$C_CYAN" \
                     "linux      - Standard Arch kernel" \
                     "linux-lts  - Long-Term Support (stable)" \
                     "linux-zen  - Desktop-tuned low-latency kernel") || continue
                 kernel=$(awk '{print $1}' <<<"$kernel_choice")
 
-                fs_choice=$(gum choose --header "Select root filesystem:" --cursor "> " --cursor.foreground 5 \
+                fs_choice=$(gum choose \
+                    --header "Select root filesystem:" \
+                    --cursor "> " \
+                    --padding "0 $UI_INNER_PAD" \
+                    --header.foreground "$C_ACCENT" \
+                    --cursor.foreground "$C_CYAN" \
                     "btrfs  - Subvolumes, snapshots & zstd compression" \
                     "ext4   - Simple, fast, reliable") || continue
                 fs=$(awk '{print $1}' <<<"$fs_choice")
 
                 if [[ "$fs" == "btrfs" ]]; then
                     local snap_choice
-                    snap_choice=$(gum choose --header "Snapshot retention limit:" --cursor "> " --cursor.foreground 5 \
+                    snap_choice=$(gum choose \
+                        --header "Snapshot retention limit:" \
+                        --cursor "> " \
+                        --padding "0 $UI_INNER_PAD" \
+                        --header.foreground "$C_ACCENT" \
+                        --cursor.foreground "$C_CYAN" \
                         "5         - Default (keep 5 old snapshots)" \
                         "3         - Minimal (keep 3 old snapshots)" \
                         "7         - Weekly-style (keep 7 old snapshots)" \
@@ -595,19 +834,26 @@ main() {
                     snap_limit=$(awk '{print $1}' <<<"$snap_choice")
                 fi
 
-                de_choice=$(gum choose --header "Select desktop environment:" --cursor "> " --cursor.foreground 5 \
+                de_choice=$(gum choose \
+                    --header "Select desktop environment:" \
+                    --cursor "> " \
+                    --padding "0 $UI_INNER_PAD" \
+                    --header.foreground "$C_ACCENT" \
+                    --cursor.foreground "$C_CYAN" \
                     "hyprland  - Minimal Hyprland (greetd + tuigreet)" \
                     "none      - Minimal TTY only") || continue
                 de=$(awk '{print $1}' <<<"$de_choice")
+                step_idx=$(( step_idx + 1 ))
             fi
 
-            # 2. Keyboard & Timezone
-            ui_step "Keyboard & Timezone"
+            # Keyboard & Timezone
+            ui_screen "$boot_mode" "$gpu_preview" "$step_idx" "$total_steps" "Keyboard & Timezone"
             keymap=$(choose_keymap) || continue
             timezone=$(choose_timezone) || continue
+            step_idx=$(( step_idx + 1 ))
 
-            # 3. User account
-            ui_step "User Account"
+            # User account
+            ui_screen "$boot_mode" "$gpu_preview" "$step_idx" "$total_steps" "User Account"
             username=$(ui_input_validated \
                 "Username:" \
                 "user" \
@@ -619,28 +865,36 @@ main() {
                 "novaarch" \
                 validate_hostname \
                 "Use 1-63 alphanumeric chars or hyphens (no leading/trailing hyphen).") || continue
+            step_idx=$(( step_idx + 1 ))
 
-            # 4. Encryption
-            ui_step "Security"
-            if gum confirm --default=false "Enable full-disk LUKS2 encryption on root partition?"; then
+            # Encryption
+            ui_screen "$boot_mode" "$gpu_preview" "$step_idx" "$total_steps" "Security"
+            if gum confirm --default=false \
+                --padding "0 $UI_INNER_PAD" \
+                --prompt.foreground "$C_TEXT" \
+                --selected.background "$C_SEL_BG" \
+                --selected.foreground "$C_SEL_FG" \
+                "Enable full-disk LUKS2 encryption on root partition?"; then
                 use_luks="yes"
                 luks_pass=$(ui_password_confirmed "LUKS2 encryption passphrase") || continue
             else
                 use_luks="no"
                 luks_pass=""
             fi
+            step_idx=$(( step_idx + 1 ))
 
-            # 5. Tech role profiles
-            ui_step "Role Profiles"
+            # Tech role profiles
+            ui_screen "$boot_mode" "$gpu_preview" "$step_idx" "$total_steps" "Role Profiles"
             local roles_out
             roles_out=$(choose_roles) || continue
             selected_roles=()
             if [[ -n "$roles_out" ]]; then
                 mapfile -t selected_roles <<<"$roles_out"
             fi
+            step_idx=$(( step_idx + 1 ))
 
             if [[ "$mode" == "custom" ]]; then
-                ui_step "Extras"
+                ui_screen "$boot_mode" "$gpu_preview" "$step_idx" "$total_steps" "Extras"
                 ssh_pubkey=$(ui_input_validated \
                     "SSH public key or github:<username> (optional, blank to skip):" \
                     "" \
@@ -651,39 +905,61 @@ main() {
                     "https://github.com/The-darknova/my-arch-dotfiles.git" \
                     validate_dotfiles_url \
                     "Enter a valid https://, http://, or git@ URL, or leave blank.") || continue
-                if gum confirm --default=true "Bootstrap 'yay-bin' AUR helper on install?"; then
+                if gum confirm --default=true \
+                    --padding "0 $UI_INNER_PAD" \
+                    --prompt.foreground "$C_TEXT" \
+                    --selected.background "$C_SEL_BG" \
+                    --selected.foreground "$C_SEL_FG" \
+                    "Bootstrap 'yay-bin' AUR helper on install?"; then
                     install_yay="yes"
                 else
                     install_yay="no"
                 fi
                 if [[ "$de" == "hyprland" ]]; then
-                    if gum confirm --default=false "Install Flea file manager from GitHub?"; then
+                    if gum confirm --default=false \
+                        --padding "0 $UI_INNER_PAD" \
+                        --prompt.foreground "$C_TEXT" \
+                        --selected.background "$C_SEL_BG" \
+                        --selected.foreground "$C_SEL_FG" \
+                        "Install Flea file manager from GitHub?"; then
                         install_flea="yes"
                     fi
                 fi
             fi
 
-            # Final confirmation summary card
+            # Final centered confirmation summary card
             clear 2>/dev/null || true
-            gum style --border normal --border-foreground 5 --padding "1 2" \
-                "Ready to install Nova Arch" \
+            ui_vpad 20
+            gum style --border double --border-foreground "$C_ACCENT" \
+                --padding "1 3" --width "$UI_BOX_W" --margin "0 $UI_PAD_L" \
+                "$(gum style --foreground "$C_CYAN" --bold "READY TO INSTALL NOVA ARCH")" \
                 "" \
-                "Disk:       ${disk} (ALL DATA WILL BE ERASED)" \
-                "Boot mode:  ${boot_mode}" \
-                "Kernel:     ${kernel}" \
-                "Filesystem: ${fs}" \
-                "Encryption: ${use_luks}" \
-                "Desktop:    ${de}" \
-                "Roles:      ${selected_roles[*]:-none}" \
-                "Hostname:   ${hostname}" \
-                "User:       ${username}" \
-                "Timezone:   ${timezone}" \
-                "Keymap:     ${keymap}" \
-                "AUR (yay):  ${install_yay}" \
-                "Dotfiles:   ${dotfiles_repo:-none}"
+                "$(printf '%-12s %s' 'Disk:' "$disk")" \
+                "$(printf '%-12s %s' 'Boot mode:' "${boot_mode^^}")" \
+                "$(printf '%-12s %s' 'Kernel:' "$kernel")" \
+                "$(printf '%-12s %s' 'Filesystem:' "$fs")" \
+                "$(printf '%-12s %s' 'Encryption:' "$use_luks")" \
+                "$(printf '%-12s %s' 'Desktop:' "$de")" \
+                "$(printf '%-12s %s' 'Roles:' "${selected_roles[*]:-none}")" \
+                "$(printf '%-12s %s' 'Hostname:' "$hostname")" \
+                "$(printf '%-12s %s' 'User:' "$username")" \
+                "$(printf '%-12s %s' 'Timezone:' "$timezone")" \
+                "$(printf '%-12s %s' 'Keymap:' "$keymap")" \
+                "$(printf '%-12s %s' 'AUR (yay):' "$install_yay")" \
+                "$(printf '%-12s %s' 'Dotfiles:' "${dotfiles_repo:-none}")"
             printf '\n'
-            if gum confirm --default=false --affirmative="Erase & Install" --negative="Back to Menu" \
-                "Erase ALL data on ${disk} and install Nova Arch?"; then
+            gum style --foreground "$C_YELLOW" --bold --align center \
+                --width "$UI_BOX_W" --margin "0 $UI_PAD_L" \
+                "WARNING: ALL DATA ON ${disk} WILL BE ERASED"
+            printf '\n'
+            if gum confirm --default=false \
+                --padding "0 $UI_INNER_PAD" \
+                --prompt.foreground "$C_TEXT" \
+                --selected.background "$C_SEL_BG" \
+                --selected.foreground "$C_SEL_FG" \
+                --affirmative="Erase & Install" \
+                --negative="Back to Menu" \
+                "Proceed with installation?"; then
                 break
             fi
         done
@@ -715,9 +991,20 @@ main() {
     local -a parts=()
     mapfile -t parts < <(partition_paths "$disk" "$boot_mode")
 
-    echo "[1/7] Partitioning $disk ($boot_mode)..."
+    ui_phase 1 7 "Partitioning $disk ($boot_mode)..."
     log "Partitioning $disk (boot_mode=$boot_mode)"
     CLEANUP_ACTIVE=1
+    umount -R /mnt 2>/dev/null || true
+    if [[ -e /dev/mapper/cryptroot ]]; then
+        cryptsetup close cryptroot 2>/dev/null || true
+    fi
+    local mp sw
+    while IFS= read -r mp; do
+        [[ -n "$mp" ]] && umount -lf "$mp" 2>/dev/null || true
+    done < <(lsblk -nrpo MOUNTPOINT "$disk" 2>/dev/null | sort -r)
+    while IFS= read -r sw; do
+        [[ -n "$sw" ]] && swapoff "$sw" 2>/dev/null || true
+    done < <(lsblk -nrpo PATH,FSTYPE "$disk" 2>/dev/null | awk '$2 == "swap" {print $1}')
     sgdisk -Z "$disk"
     if [[ "$boot_mode" == "bios" ]]; then
         part_boot="${parts[1]}"
@@ -775,7 +1062,7 @@ main() {
         mount "$part_boot" /mnt/boot
     fi
 
-    echo "[2/7] Installing base and role packages..."
+    ui_phase 2 7 "Installing base and role packages..."
     log "Running pacstrap"
     local -a pkgs=(
         base "$kernel" linux-firmware wireless-regdb kernel-modules-hook
@@ -839,7 +1126,7 @@ MIRRORS
     mapfile -t unique_pkgs < <(printf '%s\n' "${pkgs[@]}" | sort -u)
     pacstrap -K /mnt "${unique_pkgs[@]}"
 
-    echo "[3/7] Generating fstab..."
+    ui_phase 3 7 "Generating fstab..."
     log "Configuring snapper subvolume (if btrfs) and generating fstab"
     if [[ "$fs" == "btrfs" ]]; then
         arch-chroot /mnt snapper --no-dbus -c root create-config /
@@ -849,8 +1136,10 @@ MIRRORS
         chmod 750 /mnt/.snapshots
     fi
     genfstab -U /mnt >>/mnt/etc/fstab
+    # Remove pinned subvolid= so Btrfs @ rollbacks boot the restored subvolume.
+    sed -i -E 's/subvolid=[0-9]+,//g' /mnt/etc/fstab
 
-    echo "[4/7] Configuring system and role profiles..."
+    ui_phase 4 7 "Configuring system and role profiles..."
     log "Configuring target system"
     if [[ -d /etc/novaarch ]]; then
         cp -a /etc/novaarch /mnt/etc/novaarch
@@ -906,7 +1195,7 @@ PROF
         /bin/bash -euo pipefail <<'CHROOT_EOF'
 printf '%s\n' "$HOSTNAME" >/etc/hostname
 ln -sf "/usr/share/zoneinfo/$TIMEZONE" /etc/localtime
-hwclock --systohc
+hwclock --systohc 2>/dev/null || true
 
 sed -i 's/^#en_US.UTF-8 UTF-8/en_US.UTF-8 UTF-8/' /etc/locale.gen
 locale-gen
@@ -996,7 +1285,7 @@ fi
 mkinitcpio -P
 
 if [[ "$BOOT_MODE" == "uefi" ]]; then
-    bootctl install
+    bootctl install || bootctl --no-variables install
 
     cat >/boot/loader/loader.conf <<'LOADER'
 default novaarch.conf
@@ -1077,7 +1366,7 @@ CHROOT_EOF
         fi
     fi
 
-    echo "[5/7] Applying dotfiles repo (if provided)..."
+    ui_phase 5 7 "Applying dotfiles repo (if provided)..."
     if [[ -n "$dotfiles_repo" ]]; then
         log "Cloning dotfiles from $dotfiles_repo"
         # shellcheck disable=SC2016
@@ -1120,7 +1409,7 @@ ZSHRC
         arch-chroot /mnt chown "${username}:${username}" "/home/${username}/.zshrc"
     fi
 
-    echo "[6/7] Configuring login manager and desktop extras..."
+    ui_phase 6 7 "Configuring login manager and desktop extras..."
     if [[ "$de" == "hyprland" ]]; then
         log "Configuring greetd + tuigreet"
         mkdir -p /mnt/etc/greetd
@@ -1135,9 +1424,9 @@ GREETD
 
         if [[ -f /mnt/etc/pam.d/greetd ]]; then
             grep -q "pam_fprintd.so" /mnt/etc/pam.d/greetd || \
-                sed -i '1i auth sufficient pam_fprintd.so' /mnt/etc/pam.d/greetd
+                sed -i '/^auth[[:space:]]\+include[[:space:]]\+system-local-login/i auth       sufficient   pam_fprintd.so' /mnt/etc/pam.d/greetd
             grep -q "auth.*pam_gnome_keyring.so" /mnt/etc/pam.d/greetd || \
-                printf 'auth       optional     pam_gnome_keyring.so\n' >>/mnt/etc/pam.d/greetd
+                sed -i '/^auth[[:space:]]\+include[[:space:]]\+system-local-login/a auth       optional     pam_gnome_keyring.so' /mnt/etc/pam.d/greetd
             grep -q "session.*pam_gnome_keyring.so" /mnt/etc/pam.d/greetd || \
                 printf 'session    optional     pam_gnome_keyring.so auto_start\n' >>/mnt/etc/pam.d/greetd
         fi
@@ -1161,7 +1450,7 @@ GREETD
                 bash -euo pipefail -c \
                 'rm -rf /tmp/zen-browser-bin && git clone --depth=1 https://aur.archlinux.org/zen-browser-bin.git /tmp/zen-browser-bin && cd /tmp/zen-browser-bin && makepkg --noconfirm'
             arch-chroot /mnt bash -euo pipefail -c \
-                'pacman -U --noconfirm /tmp/zen-browser-bin/zen-browser-bin-*.pkg.tar.* && rm -rf /tmp/zen-browser-bin'
+                'find /tmp/zen-browser-bin -maxdepth 1 -name "*.pkg.tar.*" ! -name "*-debug-*" -exec pacman -U --noconfirm {} + && rm -rf /tmp/zen-browser-bin'
         }; then
             echo "Warning: zen-browser-bin install failed; falling back to chromium as default browser." >&2
             log "Warning: zen-browser-bin install failed; falling back to chromium"
@@ -1209,7 +1498,7 @@ MIME
         fi
     fi
 
-    echo "[7/7] Bootstrapping AUR helper (if selected)..."
+    ui_phase 7 7 "Bootstrapping AUR helper (if selected)..."
     if [[ "$install_yay" == "yes" ]]; then
         log "Bootstrapping yay-bin"
         if ! {
@@ -1223,11 +1512,16 @@ MIME
                 bash -euo pipefail -c \
                 'rm -rf /tmp/yay-bin && git clone --depth=1 https://aur.archlinux.org/yay-bin.git /tmp/yay-bin && cd /tmp/yay-bin && makepkg --noconfirm'
             arch-chroot /mnt bash -euo pipefail -c \
-                'pacman -U --noconfirm /tmp/yay-bin/yay-bin-*.pkg.tar.* && rm -rf /tmp/yay-bin'
+                'find /tmp/yay-bin -maxdepth 1 -name "*.pkg.tar.*" ! -name "*-debug-*" -exec pacman -U --noconfirm {} + && rm -rf /tmp/yay-bin'
         }; then
             echo "Warning: yay-bin bootstrap failed; you can install it after reboot." >&2
             log "Warning: yay-bin bootstrap failed"
         fi
+    fi
+
+    # Point /etc/resolv.conf at systemd-resolved stub when base-tech enabled it.
+    if [[ -f /mnt/etc/NetworkManager/conf.d/10-dns-systemd-resolved.conf ]]; then
+        ln -sf ../run/systemd/resolve/stub-resolv.conf /mnt/etc/resolv.conf
     fi
 
     umount -R /mnt
@@ -1243,20 +1537,31 @@ MIME
     fi
 
     if [[ "$NON_INTERACTIVE" -eq 0 ]]; then
-        printf '\n'
-        gum style --border normal --border-foreground 2 --foreground 2 --padding "1 2" \
-            "Installation complete!" \
+        ui_init_colors
+        ui_calc_layout
+        clear 2>/dev/null || true
+        ui_vpad 18
+        gum style --border double --border-foreground "$C_GREEN" \
+            --padding "1 3" --align center --width "$UI_BOX_W" --margin "0 $UI_PAD_L" \
+            "$(gum style --foreground "$C_GREEN" --bold "NOVA ARCH INSTALLED SUCCESSFULLY")" \
             "" \
-            "Post-install tools:" \
-            "  novaarch-update" \
-            "  novaarch-role list" \
-            "  novaarch-snapshot list" \
-            "  novaarch-security status"
+            "$(gum style --foreground "$C_TEXT" "Post-install management commands:")" \
+            "$(gum style --foreground "$C_CYAN" "novaarch-update   |   novaarch-role list")" \
+            "$(gum style --foreground "$C_CYAN" "novaarch-snapshot |   novaarch-security")"
         if [[ "$de" == "hyprland" ]]; then
-            gum style --foreground 7 "Tip: run 'fprintd-enroll' after login to register your fingerprint."
+            printf '\n'
+            gum style --foreground "$C_MUTED" --align center --width "$UI_BOX_W" --margin "0 $UI_PAD_L" \
+                "Tip: run 'fprintd-enroll' after login to register your fingerprint."
         fi
         printf '\n'
-        if gum confirm --default=true "Reboot into Nova Arch now?"; then
+        if gum confirm --default=true \
+            --padding "0 $UI_INNER_PAD" \
+            --prompt.foreground "$C_TEXT" \
+            --selected.background "$C_SEL_BG" \
+            --selected.foreground "$C_SEL_FG" \
+            --affirmative="Reboot Now" \
+            --negative="Drop to Shell" \
+            "Reboot into Nova Arch now?"; then
             reboot
         fi
     else

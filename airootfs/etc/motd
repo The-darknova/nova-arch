@@ -1,4 +1,10 @@
-Welcome to Nova Arch Live & Rescue ISO.
+      /\     NOVA ARCH
+     /  \    Minimal Tech Powerhouse
+  /\/ /\ \/\
+ <   <  >   >  Live & Rescue ISO
+  \/\ \/ /\/
+     \  /
+      \/
 
 The guided installer auto-launches on tty1. Re-run it anytime:
   /root/install.sh                         # Guided TUI (Quick / Custom)

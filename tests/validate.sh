@@ -110,6 +110,8 @@ assert_false "linux.preset does not set ALL_config" grep -qE '^\s*ALL_config=' a
 assert_false "linux.preset does not set archiso_config" grep -qE '^\s*archiso_config=' airootfs/etc/mkinitcpio.d/linux.preset
 assert_true "archiso.conf defines archiso hook" grep -qE '^HOOKS=.*\barchiso\b' airootfs/etc/mkinitcpio.conf.d/archiso.conf
 assert_true "mirrorlist has active HTTPS server" grep -qE '^Server = https://' airootfs/etc/pacman.d/mirrorlist
+assert_true "novaarch icon.txt exists and is non-empty" test -s airootfs/etc/novaarch/icon.txt
+assert_true "novaarch logo.txt exists and is non-empty" test -s airootfs/etc/novaarch/logo.txt
 
 echo "=== 5. Static regression checks ==="
 assert_false "no obsolete nvidia-dkms" grep -qE '\bnvidia-dkms\b' airootfs/root/install.sh
@@ -136,6 +138,12 @@ assert_true "install.sh includes kernel-modules-hook" grep -qE '\bkernel-modules
 assert_true "install.sh includes tlp" grep -qE '\btlp\b' airootfs/root/install.sh
 assert_true "install.sh includes noto-fonts-emoji" grep -qE '\bnoto-fonts-emoji\b' airootfs/root/install.sh
 assert_true "install.sh includes hyprsunset" grep -qE '\bhyprsunset\b' airootfs/root/install.sh
+assert_true "install.sh strips pinned subvolid= from fstab" grep -qF 'subvolid=[0-9]+,' airootfs/root/install.sh
+assert_true "install.sh symlinks resolv.conf to systemd-resolved stub" grep -qF '../run/systemd/resolve/stub-resolv.conf' airootfs/root/install.sh
+assert_true "install.sh has bootctl --no-variables fallback" grep -qF 'bootctl --no-variables install' airootfs/root/install.sh
+assert_false "install.sh does not overwrite PAM header with 1i" grep -qF '1i auth sufficient pam_fprintd.so' airootfs/root/install.sh
+assert_true "install.sh excludes debug AUR packages" grep -qF '*-debug-*' airootfs/root/install.sh
+assert_false "novaarch-security avoids set -e short-circuit in sbctl loop" grep -qF '[[ -f "$efi" ]] && sbctl' airootfs/usr/local/bin/novaarch-security
 
 echo "=== 6. Unit tests for roles.sh ==="
 # shellcheck source=../airootfs/etc/novaarch/roles.sh
