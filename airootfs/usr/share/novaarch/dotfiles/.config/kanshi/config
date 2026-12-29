@@ -1,0 +1,17 @@
+# kanshi automatic monitor profiles for Nova Arch
+# Check your exact monitor names/descriptions with: hyprctl monitors
+#
+# profile undocked {
+#     output eDP-1 enable position 0,0
+# }
+#
+# profile work {
+#     output eDP-1 enable position 0,0
+#     output "Dell Inc. DELL U2723QE" enable position 1920,0
+# }
+#
+# profile home {
+#     output eDP-1 disable
+#     output "LG Electronics LG ULTRAGEAR" enable mode 2560x1440@144Hz position 0,0
+#     output "HP Inc. HP E24" enable mode 1920x1080@60Hz position 2560,0
+# }

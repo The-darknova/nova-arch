@@ -57,6 +57,12 @@ SCRIPTS=(
     airootfs/usr/local/bin/novaarch-security
     airootfs/usr/local/bin/novaarch-update
     airootfs/usr/local/bin/novaarch-hyprland-session
+    airootfs/usr/local/bin/novaarch-shell
+    airootfs/usr/local/bin/novaarch-plugin
+    airootfs/usr/local/bin/novaarch-bar
+    airootfs/usr/local/bin/novaarch-osd
+    airootfs/usr/local/bin/novaarch-wallpaper
+    airootfs/usr/local/bin/novaarch-omarchy-shim
     tests/validate.sh
 )
 
@@ -93,7 +99,7 @@ done
 
 echo "=== 4. Live ISO overlay checks ==="
 assert_true "airootfs/root/install.sh is executable" test -x airootfs/root/install.sh
-for tool in novaarch-role novaarch-snapshot novaarch-security novaarch-update; do
+for tool in novaarch-role novaarch-snapshot novaarch-security novaarch-update novaarch-shell novaarch-plugin novaarch-bar novaarch-osd novaarch-wallpaper novaarch-omarchy-shim; do
     assert_true "airootfs/usr/local/bin/$tool is executable" test -x "airootfs/usr/local/bin/$tool"
     assert_true "profiledef.sh sets 0:0:755 for $tool" grep -qF "[\"/usr/local/bin/${tool}\"]=\"0:0:755\"" profiledef.sh
 done
@@ -110,6 +116,12 @@ assert_false "linux.preset does not set ALL_config" grep -qE '^\s*ALL_config=' a
 assert_false "linux.preset does not set archiso_config" grep -qE '^\s*archiso_config=' airootfs/etc/mkinitcpio.d/linux.preset
 assert_true "archiso.conf defines archiso hook" grep -qE '^HOOKS=.*\barchiso\b' airootfs/etc/mkinitcpio.conf.d/archiso.conf
 assert_true "mirrorlist has active HTTPS server" grep -qE '^Server = https://' airootfs/etc/pacman.d/mirrorlist
+assert_eq "mirrorlist prioritizes Fastly CDN" "Server = https://fastly.mirror.pkgbuild.com/\$repo/os/\$arch" "$(grep -E '^Server = ' airootfs/etc/pacman.d/mirrorlist | head -n 1)"
+assert_true "etc-pacman.d-gnupg.mount mounts tmpfs at /etc/pacman.d/gnupg" grep -qF 'Where=/etc/pacman.d/gnupg' airootfs/etc/systemd/system/etc-pacman.d-gnupg.mount
+assert_true "etc-pacman.d-gnupg.mount uses tmpfs" grep -qF 'Type=tmpfs' airootfs/etc/systemd/system/etc-pacman.d-gnupg.mount
+assert_true "pacman-init.service runs pacman-key --init" grep -qF '/usr/bin/pacman-key --init' airootfs/etc/systemd/system/pacman-init.service
+assert_true "pacman-init.service populates archlinux keyring" grep -qF '/usr/bin/pacman-key --populate archlinux' airootfs/etc/systemd/system/pacman-init.service
+assert_eq "pacman-init.service symlink target" "/etc/systemd/system/pacman-init.service" "$(readlink airootfs/etc/systemd/system/multi-user.target.wants/pacman-init.service)"
 assert_true "novaarch icon.txt exists and is non-empty" test -s airootfs/etc/novaarch/icon.txt
 assert_true "novaarch logo.txt exists and is non-empty" test -s airootfs/etc/novaarch/logo.txt
 
@@ -143,6 +155,12 @@ assert_true "install.sh symlinks resolv.conf to systemd-resolved stub" grep -qF 
 assert_true "install.sh has bootctl --no-variables fallback" grep -qF 'bootctl --no-variables install' airootfs/root/install.sh
 assert_false "install.sh does not overwrite PAM header with 1i" grep -qF '1i auth sufficient pam_fprintd.so' airootfs/root/install.sh
 assert_true "install.sh excludes debug AUR packages" grep -qF '*-debug-*' airootfs/root/install.sh
+assert_false "install.sh does not unconditionally install linux-firmware metapackage" grep -qE 'base "\$kernel" linux-firmware\b' airootfs/root/install.sh
+assert_true "install.sh uses cryptsetup open --type luks2 --key-file=-" grep -qF 'cryptsetup open --type luks2 --key-file=-' airootfs/root/install.sh
+assert_false "install.sh does not pass trailing - to cryptsetup open" grep -qF 'cryptsetup open "$part_root" cryptroot -' airootfs/root/install.sh
+assert_true "install.sh calls ensure_pacman_keyring" grep -qE '^\s*ensure_pacman_keyring$' airootfs/root/install.sh
+assert_true "install.sh waits for /dev/mapper/cryptroot" grep -qF 'wait_for_block_device /dev/mapper/cryptroot' airootfs/root/install.sh
+assert_true "install.sh scopes mkinitcpio sed to /^HOOKS=/" grep -qF "sed -i '/^HOOKS=/s/" airootfs/root/install.sh
 # shellcheck disable=SC2016
 assert_false "novaarch-security avoids set -e short-circuit in sbctl loop" grep -qF '[[ -f "$efi" ]] && sbctl' airootfs/usr/local/bin/novaarch-security
 
@@ -243,6 +261,7 @@ assert_eq "partition_paths /dev/sda" $'/dev/sda1\n/dev/sda2' "$(partition_paths 
 assert_eq "partition_paths /dev/nvme0n1" $'/dev/nvme0n1p1\n/dev/nvme0n1p2' "$(partition_paths /dev/nvme0n1)"
 assert_eq "partition_paths /dev/mmcblk0" $'/dev/mmcblk0p1\n/dev/mmcblk0p2' "$(partition_paths /dev/mmcblk0)"
 assert_eq "partition_paths /dev/loop0" $'/dev/loop0p1\n/dev/loop0p2' "$(partition_paths /dev/loop0)"
+assert_eq "partition_paths /dev/nbd0" $'/dev/nbd0p1\n/dev/nbd0p2' "$(partition_paths /dev/nbd0)"
 assert_eq "partition_paths /dev/sda bios" $'/dev/sda1\n/dev/sda2\n/dev/sda3' "$(partition_paths /dev/sda bios)"
 assert_eq "partition_paths /dev/nvme0n1 bios" $'/dev/nvme0n1p1\n/dev/nvme0n1p2\n/dev/nvme0n1p3' "$(partition_paths /dev/nvme0n1 bios)"
 
@@ -252,6 +271,38 @@ assert_eq "gpu NVIDIA" $'linux-zen-headers nvidia-open-dkms nvidia-utils egl-way
 assert_eq "gpu Intel+NVIDIA" $'mesa vulkan-intel intel-media-driver linux-headers nvidia-open-dkms nvidia-utils egl-wayland libva-nvidia-driver\nyes' "$(detect_gpu_packages linux $'Intel UHD\nNVIDIA RTX')"
 assert_eq "gpu AMD+Intel dedupes mesa" $'mesa vulkan-radeon vulkan-intel intel-media-driver\nno' "$(detect_gpu_packages linux $'AMD Radeon\nIntel UHD')"
 assert_eq "gpu generic VM" $'\nno' "$(detect_gpu_packages linux 'VGA compatible controller: Red Hat Virtio GPU')"
+
+# Hardware-aware microcode, firmware, and SOF tests
+vm_pci=$'00:00.0 Host bridge: Intel Corporation 82G33/G31/P35/P31 Express DRAM Controller\n00:01.0 VGA compatible controller: Red Hat, Inc. Virtio 1.0 GPU\n00:02.0 Ethernet controller: Intel Corporation 82540EM Gigabit Ethernet Controller (e1000)\n00:1f.0 ISA bridge: Intel Corporation 82801IB (ICH9) LPC Interface Controller'
+assert_eq "ucode in VM is empty" "" "$(detect_ucode_package 'vendor_id : GenuineIntel' 'kvm')"
+assert_eq "ucode bare-metal Intel" "intel-ucode" "$(detect_ucode_package 'vendor_id : GenuineIntel' 'none')"
+assert_eq "ucode bare-metal AMD" "amd-ucode" "$(detect_ucode_package 'vendor_id : AuthenticAMD' 'none')"
+assert_eq "firmware in QEMU/KVM VM is empty" "" "$(detect_firmware_packages "$vm_pci" "" "vendor_id : AuthenticAMD" "virtio_gpu" "kvm")"
+assert_false "needs_sof_firmware false in VM" needs_sof_firmware "$vm_pci" "snd_hda_intel" "kvm"
+
+amd_desktop_fw=$(detect_firmware_packages $'03:00.0 VGA compatible controller: Advanced Micro Devices, Inc. [AMD/ATI] Navi 31\n05:00.0 Ethernet controller: Realtek Semiconductor Co., Ltd. RTL8125' "" "vendor_id : AuthenticAMD" "amdgpu r8169" "none")
+assert_eq "firmware AMD desktop" "linux-firmware-amd linux-firmware-amdgpu linux-firmware-realtek" "$amd_desktop_fw"
+
+amd_mtk_fw=$(detect_firmware_packages $'03:00.0 VGA compatible controller: Advanced Micro Devices, Inc. [AMD/ATI] Phoenix1\n04:00.0 Network controller: MEDIATEK Corp. MT7922' "" "vendor_id : AuthenticAMD" "amdgpu mt7921e" "none")
+assert_eq "firmware AMD + MediaTek laptop" "linux-firmware-amd linux-firmware-amdgpu linux-firmware-mediatek" "$amd_mtk_fw"
+
+amd_intel_wifi_fw=$(detect_firmware_packages $'03:00.0 VGA compatible controller: Advanced Micro Devices, Inc. [AMD/ATI] Navi 21\n04:00.0 Network controller: Intel Corporation Wi-Fi 6 AX210' "" "vendor_id : AuthenticAMD" "amdgpu iwlwifi" "none")
+assert_eq "firmware AMD + Intel Wi-Fi" "linux-firmware-amd linux-firmware-amdgpu linux-firmware-intel" "$amd_intel_wifi_fw"
+
+intel_laptop_pci=$'00:02.0 VGA compatible controller: Intel Corporation Iris Plus Graphics\n00:14.3 Network controller: Intel Corporation Wi-Fi 6 AX201\n00:1f.3 Multimedia audio controller: Intel Corporation Smart Sound Technology'
+assert_eq "firmware Intel laptop" "linux-firmware-intel" "$(detect_firmware_packages "$intel_laptop_pci" "" "vendor_id : GenuineIntel" "i915" "none")"
+assert_true "needs_sof_firmware true on Intel SST laptop" needs_sof_firmware "$intel_laptop_pci" "snd_sof_pci_intel_tgl" "none"
+
+hybrid_fw=$(detect_firmware_packages $'00:02.0 VGA compatible controller: Intel Corporation UHD Graphics\n01:00.0 3D controller: NVIDIA Corporation AD107M' "" "vendor_id : GenuineIntel" "i915" "none")
+assert_eq "firmware Intel + NVIDIA hybrid" "linux-firmware-intel linux-firmware-nvidia" "$hybrid_fw"
+
+assert_true "firmware legacy radeon module" grep -qw linux-firmware-radeon <<<"$(detect_firmware_packages "" "" "" "radeon" "none")"
+assert_true "firmware atheros" grep -qw linux-firmware-atheros <<<"$(detect_firmware_packages "Network controller: Qualcomm Atheros QCA6174" "" "" "" "none")"
+assert_true "firmware broadcom" grep -qw linux-firmware-broadcom <<<"$(detect_firmware_packages "Network controller: Broadcom Inc. BCM4360" "" "" "" "none")"
+assert_true "firmware cirrus" grep -qw linux-firmware-cirrus <<<"$(detect_firmware_packages "Audio device: Cirrus Logic CS35L41" "" "" "" "none")"
+assert_true "firmware ti" grep -qw linux-firmware-ti <<<"$(detect_firmware_packages "Audio device: Texas Instruments TAS2781" "" "" "" "none")"
+assert_true "firmware marvell" grep -qw linux-firmware-marvell <<<"$(detect_firmware_packages "Network controller: Marvell Technology Group" "" "" "" "none")"
+assert_true "firmware other" grep -qw linux-firmware-other <<<"$(detect_firmware_packages "Ethernet controller: Chelsio Communications" "" "" "" "none")"
 
 # load_config_file tests
 CFG_DISK="" CFG_HOSTNAME="" CFG_ROLES=""
@@ -310,7 +361,141 @@ rm -rf "$upd_tmp"
 echo "=== 8. Dotfiles integration checks ==="
 assert_true "novaarch-hyprland-session is executable" test -x airootfs/usr/local/bin/novaarch-hyprland-session
 assert_true "profiledef.sh sets 0:0:755 for novaarch-hyprland-session" grep -qF '["/usr/local/bin/novaarch-hyprland-session"]="0:0:755"' profiledef.sh
+assert_true "novaarch-hyprland-session exports OMARCHY_PATH" grep -q 'export OMARCHY_PATH=' airootfs/usr/local/bin/novaarch-hyprland-session
+assert_true "bundled dotfiles install.sh is executable" test -x airootfs/usr/share/novaarch/dotfiles/install.sh
+assert_true "profiledef.sh sets 0:0:755 for bundled dotfiles install.sh" grep -qF '["/usr/share/novaarch/dotfiles/install.sh"]="0:0:755"' profiledef.sh
+assert_true "install.sh copies bundled dotfiles to /mnt" grep -qF 'cp -a /usr/share/novaarch/dotfiles /mnt/usr/share/novaarch/dotfiles' airootfs/root/install.sh
+assert_true "novaarch-update syncs bundled dotfiles" grep -qF '/usr/share/novaarch/dotfiles/' airootfs/usr/local/bin/novaarch-update
 assert_true "greetd launches novaarch-hyprland-session" grep -q '/usr/local/bin/novaarch-hyprland-session' airootfs/root/install.sh
+
+echo "=== 8b. Omarchy widget compatibility checks ==="
+COMPAT_DIR="airootfs/usr/share/novaarch/omarchy-compat"
+assert_true "omarchy-compat shell.qml exists" test -f "$COMPAT_DIR/shell/shell.qml"
+assert_false "omarchy-compat shell.qml strips OmarchyLoadPatch" grep -q 'OmarchyLoadPatch' "$COMPAT_DIR/shell/shell.qml"
+for cf in \
+    shell/Commons/Color.qml \
+    shell/Commons/Style.qml \
+    shell/Ui/BarWidget.qml \
+    shell/Ui/PopupCard.qml \
+    shell/Ui/KeyboardPanel.qml \
+    shell/services/PluginRegistry.qml \
+    shell/plugins/bar/Bar.qml \
+    shell/plugins/notifications/Service.qml \
+    shell/plugins/menu/Menu.qml \
+    shell/plugins/clipboard/Clipboard.qml \
+    shell/plugins/emojis/Emojis.qml \
+    shell/plugins/image-picker/ImagePicker.qml \
+    shell/plugins/background/Background.qml \
+    shell/plugins/dashboard/manifest.json \
+    shell/plugins/dashboard/BarWidget.qml \
+    shell/plugins/dashboard/Dashboard.qml \
+    shell/plugins/lock/Service.qml \
+    shell/plugins/polkit/PolkitAgent.qml \
+    shell/plugins/dock/Dock.qml \
+    shell/plugins/plugin-manager/manifest.json \
+    shell/plugins/plugin-manager/PluginManager.qml \
+    default/pam/omarchy-lock-password \
+    default/pam/omarchy-lock-fingerprint \
+    default/i18n/en/shell.json \
+    default/i18n/en/menu.json \
+    default/omarchy/omarchy-menu.jsonc \
+    config/omarchy/shell.json \
+    default/theme/colors.toml \
+    default/theme/shell.toml \
+    LICENSE.MIT; do
+    assert_true "omarchy-compat includes $cf" test -f "$COMPAT_DIR/$cf"
+done
+
+assert_true "omarchy-menu.jsonc parses as valid JSONC" bash -c "sed '/^[[:space:]]*\/\//d' '$COMPAT_DIR/default/omarchy/omarchy-menu.jsonc' | jq -e . >/dev/null"
+
+for pkg in quickshell qt6-svg qt6-multimedia qt6-5compat socat inotify-tools cava python libpulse wtype matugen awww; do
+    assert_true "install.sh hyprland preset includes $pkg" grep -qE "\b${pkg}\b" airootfs/root/install.sh
+done
+
+plugin_tmp=$(mktemp -d)
+export OMARCHY_PATH="$ROOT_DIR/$COMPAT_DIR"
+cat_out=$(HOME="$plugin_tmp" XDG_CONFIG_HOME="$plugin_tmp/.config" ./airootfs/usr/local/bin/novaarch-plugin catalog)
+assert_true "novaarch-plugin catalog discovers omarchy.clock" jq -e 'any(.[]; .id == "omarchy.clock")' >/dev/null <<<"$cat_out"
+assert_true "novaarch-plugin catalog discovers omarchy.bar" jq -e 'any(.[]; .id == "omarchy.bar")' >/dev/null <<<"$cat_out"
+assert_true "novaarch-plugin catalog discovers omarchy.notifications" jq -e 'any(.[]; .id == "omarchy.notifications")' >/dev/null <<<"$cat_out"
+assert_true "novaarch-plugin catalog discovers omarchy.menu" jq -e 'any(.[]; .id == "omarchy.menu")' >/dev/null <<<"$cat_out"
+assert_true "novaarch-plugin catalog discovers omarchy.clipboard" jq -e 'any(.[]; .id == "omarchy.clipboard")' >/dev/null <<<"$cat_out"
+assert_true "novaarch-plugin catalog discovers omarchy.emojis" jq -e 'any(.[]; .id == "omarchy.emojis")' >/dev/null <<<"$cat_out"
+assert_true "novaarch-plugin catalog discovers omarchy.osd" jq -e 'any(.[]; .id == "omarchy.osd")' >/dev/null <<<"$cat_out"
+assert_true "novaarch-plugin catalog discovers omarchy.image-picker" jq -e 'any(.[]; .id == "omarchy.image-picker")' >/dev/null <<<"$cat_out"
+assert_true "novaarch-plugin catalog discovers omarchy.background" jq -e 'any(.[]; .id == "omarchy.background")' >/dev/null <<<"$cat_out"
+assert_true "novaarch-plugin catalog discovers novaarch.dashboard" jq -e 'any(.[]; .id == "novaarch.dashboard")' >/dev/null <<<"$cat_out"
+assert_true "novaarch-plugin validate accepts novaarch.dashboard" ./airootfs/usr/local/bin/novaarch-plugin validate "$COMPAT_DIR/shell/plugins/dashboard"
+assert_true "novaarch-plugin catalog discovers omarchy.lock" jq -e 'any(.[]; .id == "omarchy.lock")' >/dev/null <<<"$cat_out"
+assert_true "novaarch-plugin catalog discovers omarchy.polkit" jq -e 'any(.[]; .id == "omarchy.polkit")' >/dev/null <<<"$cat_out"
+assert_true "novaarch-plugin catalog discovers omarchy.dock" jq -e 'any(.[]; .id == "omarchy.dock")' >/dev/null <<<"$cat_out"
+assert_true "novaarch-plugin catalog discovers novaarch.plugins" jq -e 'any(.[]; .id == "novaarch.plugins")' >/dev/null <<<"$cat_out"
+assert_true "novaarch-plugin validate accepts novaarch.plugins" ./airootfs/usr/local/bin/novaarch-plugin validate "$COMPAT_DIR/shell/plugins/plugin-manager"
+assert_true "install.sh installs omarchy-lock-password PAM" grep -qF 'omarchy-lock-password' airootfs/root/install.sh
+assert_true "install.sh installs omarchy-lock-fingerprint PAM" grep -qF 'omarchy-lock-fingerprint' airootfs/root/install.sh
+
+mkdir -p "$plugin_tmp/src/test.widget"
+cat >"$plugin_tmp/src/test.widget/manifest.json" <<'MANIFEST'
+{
+  "schemaVersion": 1,
+  "id": "test.widget",
+  "name": "Test Widget",
+  "version": "1.0.0",
+  "kinds": ["bar-widget"],
+  "entryPoints": { "barWidget": "BarWidget.qml" },
+  "barWidget": { "defaultSection": "right" }
+}
+MANIFEST
+printf 'import QtQuick\nItem {}\n' >"$plugin_tmp/src/test.widget/BarWidget.qml"
+
+assert_true "novaarch-plugin validate accepts valid widget" ./airootfs/usr/local/bin/novaarch-plugin validate "$plugin_tmp/src/test.widget"
+assert_true "novaarch-plugin add installs and enables widget" env HOME="$plugin_tmp" XDG_CONFIG_HOME="$plugin_tmp/.config" \
+    ./airootfs/usr/local/bin/novaarch-plugin add "$plugin_tmp/src/test.widget" --enable --section right --yes >/dev/null
+list_out=$(HOME="$plugin_tmp" XDG_CONFIG_HOME="$plugin_tmp/.config" ./airootfs/usr/local/bin/novaarch-plugin list --json)
+assert_true "novaarch-plugin list shows test.widget enabled" jq -e 'any(.[]; .id == "test.widget" and .enabled == true)' >/dev/null <<<"$list_out"
+
+assert_true "novaarch-bar move moves widget to left" env HOME="$plugin_tmp" XDG_CONFIG_HOME="$plugin_tmp/.config" \
+    ./airootfs/usr/local/bin/novaarch-bar move test.widget --section left >/dev/null
+assert_true "novaarch-bar set sets widget option" env HOME="$plugin_tmp" XDG_CONFIG_HOME="$plugin_tmp/.config" \
+    ./airootfs/usr/local/bin/novaarch-bar set test.widget label hello >/dev/null
+assert_eq "novaarch-bar get reads widget option" "hello" "$(HOME="$plugin_tmp" XDG_CONFIG_HOME="$plugin_tmp/.config" ./airootfs/usr/local/bin/novaarch-bar get test.widget label)"
+assert_true "novaarch-bar position sets bottom" env HOME="$plugin_tmp" XDG_CONFIG_HOME="$plugin_tmp/.config" \
+    ./airootfs/usr/local/bin/novaarch-bar position bottom >/dev/null
+assert_eq "novaarch-bar position reads bottom" "bottom" "$(HOME="$plugin_tmp" XDG_CONFIG_HOME="$plugin_tmp/.config" ./airootfs/usr/local/bin/novaarch-bar position)"
+assert_true "novaarch-bar background sets glassy" env HOME="$plugin_tmp" XDG_CONFIG_HOME="$plugin_tmp/.config" \
+    ./airootfs/usr/local/bin/novaarch-bar background glassy >/dev/null
+assert_eq "novaarch-bar background reads glassy" "glassy" "$(HOME="$plugin_tmp" XDG_CONFIG_HOME="$plugin_tmp/.config" ./airootfs/usr/local/bin/novaarch-bar background)"
+
+assert_true "novaarch-plugin disable disables widget" env HOME="$plugin_tmp" XDG_CONFIG_HOME="$plugin_tmp/.config" \
+    ./airootfs/usr/local/bin/novaarch-plugin disable test.widget >/dev/null
+assert_true "novaarch-plugin remove removes widget" env HOME="$plugin_tmp" XDG_CONFIG_HOME="$plugin_tmp/.config" \
+    ./airootfs/usr/local/bin/novaarch-plugin remove test.widget --yes >/dev/null
+
+mkdir -p "$plugin_tmp/src/bad.id"
+printf '{"schemaVersion":1,"id":"omarchy.fake","name":"Bad","version":"1.0","kinds":["bar-widget"],"entryPoints":{"barWidget":"W.qml"}}\n' >"$plugin_tmp/src/bad.id/manifest.json"
+printf 'Item {}\n' >"$plugin_tmp/src/bad.id/W.qml"
+assert_false "novaarch-plugin validate rejects reserved omarchy.* id" ./airootfs/usr/local/bin/novaarch-plugin validate "$plugin_tmp/src/bad.id"
+
+mkdir -p "$plugin_tmp/bin"
+./airootfs/usr/local/bin/novaarch-omarchy-shim --install-links "$plugin_tmp/bin"
+assert_true "shim installs omarchy-shell symlink" test -L "$plugin_tmp/bin/omarchy-shell"
+assert_true "shim installs omarchy-bar symlink" test -L "$plugin_tmp/bin/omarchy-bar"
+assert_true "shim installs omarchy-plugin-add symlink" test -L "$plugin_tmp/bin/omarchy-plugin-add"
+assert_true "shim installs omarchy-notification-send symlink" test -L "$plugin_tmp/bin/omarchy-notification-send"
+assert_true "shim installs omarchy-menu symlink" test -L "$plugin_tmp/bin/omarchy-menu"
+assert_true "shim installs omarchy-clipboard-open symlink" test -L "$plugin_tmp/bin/omarchy-clipboard-open"
+assert_true "shim installs omarchy-menu-emoji-insert symlink" test -L "$plugin_tmp/bin/omarchy-menu-emoji-insert"
+assert_true "shim installs omarchy-osd symlink" test -L "$plugin_tmp/bin/omarchy-osd"
+assert_true "shim installs omarchy-theme-bg-set symlink" test -L "$plugin_tmp/bin/omarchy-theme-bg-set"
+assert_true "shim installs omarchy-system-sleep-lock symlink" test -L "$plugin_tmp/bin/omarchy-system-sleep-lock"
+
+touch "$plugin_tmp/test-wall.png"
+assert_true "novaarch-wallpaper set --no-theme succeeds" env HOME="$plugin_tmp" XDG_STATE_HOME="$plugin_tmp/.local/state" \
+    ./airootfs/usr/local/bin/novaarch-wallpaper set "$plugin_tmp/test-wall.png" --no-theme >/dev/null
+assert_eq "novaarch-wallpaper current returns set image" "$(readlink -f "$plugin_tmp/test-wall.png")" \
+    "$(HOME="$plugin_tmp" XDG_STATE_HOME="$plugin_tmp/.local/state" ./airootfs/usr/local/bin/novaarch-wallpaper current)"
+rm -rf "$plugin_tmp"
+unset OMARCHY_PATH
 
 # shellcheck disable=SC2016
 runuser_total=$(grep -c 'runuser -u "\$username"' airootfs/root/install.sh || true)
@@ -324,40 +509,40 @@ for pkg in ghostty ttf-bitstream-vera-mono-nerd cliphist hyprpicker brightnessct
     assert_true "install.sh hyprland preset includes $pkg" grep -qE "\b${pkg}\b" airootfs/root/install.sh
 done
 
-if [[ -f "../my-arch-dotfiles/install.sh" ]]; then
-    assert_true "bash -n ../my-arch-dotfiles/install.sh" bash -n ../my-arch-dotfiles/install.sh
-    for s in ../my-arch-dotfiles/bin/*; do
-        [[ -f "$s" ]] || continue
-        assert_true "bash -n $s" bash -n "$s"
-    done
+DOTFILES_BUNDLED="airootfs/usr/share/novaarch/dotfiles"
+assert_true "bash -n $DOTFILES_BUNDLED/install.sh" bash -n "$DOTFILES_BUNDLED/install.sh"
+for s in "$DOTFILES_BUNDLED"/bin/*; do
+    [[ -f "$s" ]] || continue
+    assert_true "bash -n $s" bash -n "$s"
+done
 
-    dot_tmp=$(mktemp -d)
-    mkdir -p "$dot_tmp/.config/ghostty"
-    assert_true "my-arch-dotfiles/install.sh runs cleanly in simulated chroot" env -u WAYLAND_DISPLAY -u HYPRLAND_INSTANCE_SIGNATURE \
-        HOME="$dot_tmp" XDG_CONFIG_HOME="$dot_tmp/.config" XDG_STATE_HOME="$dot_tmp/.local/state" \
-        ../my-arch-dotfiles/install.sh >/dev/null
-    assert_true "dotfiles installed hypr/hyprland.lua" test -f "$dot_tmp/.config/hypr/hyprland.lua"
-    assert_true "dotfiles installed hypr/local.lua" test -f "$dot_tmp/.config/hypr/local.lua"
-    assert_true "dotfiles installed ghostty/config" test -f "$dot_tmp/.config/ghostty/config"
-    assert_true "dotfiles installed ghostty/local.conf" test -f "$dot_tmp/.config/ghostty/local.conf"
-    assert_true "waybar/theme.css resolves to state dir" test -f "$dot_tmp/.config/waybar/theme.css"
-    assert_true "wofi/theme.css resolves to state dir" test -f "$dot_tmp/.config/wofi/theme.css"
-    for sf in theme-name hypr-theme.lua waybar-theme.css wofi-theme.css ghostty-theme.conf kitty-theme.conf mako.conf hyprlock-colors.conf; do
-        assert_true "dotfiles generated state/$sf" test -f "$dot_tmp/.local/state/novaarch/current/$sf"
-    done
-    bin_count=$(find "$dot_tmp/.local/bin" -maxdepth 1 -type f -executable | wc -l)
-    assert_eq "dotfiles installed all 11 executable helper scripts as copies" "11" "$bin_count"
-    printf '# user custom\n' >>"$dot_tmp/.config/ghostty/config"
-    printf '# user local\n' >>"$dot_tmp/.config/hypr/local.lua"
-    assert_true "my-arch-dotfiles/install.sh is idempotent on second run" env -u WAYLAND_DISPLAY -u HYPRLAND_INSTANCE_SIGNATURE \
-        HOME="$dot_tmp" XDG_CONFIG_HOME="$dot_tmp/.config" XDG_STATE_HOME="$dot_tmp/.local/state" \
-        ../my-arch-dotfiles/install.sh >/dev/null
-    assert_true "user edit in ghostty/config preserved" grep -q '# user custom' "$dot_tmp/.config/ghostty/config"
-    assert_true "user edit in hypr/local.lua preserved" grep -q '# user local' "$dot_tmp/.config/hypr/local.lua"
-    rm -rf "$dot_tmp"
-else
-    echo "SKIP: ../my-arch-dotfiles not present alongside repo"
-fi
+dot_tmp=$(mktemp -d)
+mkdir -p "$dot_tmp/.config/ghostty"
+assert_true "bundled dotfiles/install.sh runs cleanly in simulated chroot" env -u WAYLAND_DISPLAY -u HYPRLAND_INSTANCE_SIGNATURE \
+    HOME="$dot_tmp" XDG_CONFIG_HOME="$dot_tmp/.config" XDG_STATE_HOME="$dot_tmp/.local/state" \
+    "$DOTFILES_BUNDLED/install.sh" >/dev/null
+assert_true "dotfiles installed hypr/hyprland.lua" test -f "$dot_tmp/.config/hypr/hyprland.lua"
+assert_true "dotfiles installed hypr/local.lua" test -f "$dot_tmp/.config/hypr/local.lua"
+assert_true "dotfiles installed ghostty/config" test -f "$dot_tmp/.config/ghostty/config"
+assert_true "dotfiles installed ghostty/local.conf" test -f "$dot_tmp/.config/ghostty/local.conf"
+assert_true "waybar/theme.css resolves to state dir" test -f "$dot_tmp/.config/waybar/theme.css"
+assert_true "wofi/theme.css resolves to state dir" test -f "$dot_tmp/.config/wofi/theme.css"
+for sf in theme-name hypr-theme.lua waybar-theme.css wofi-theme.css ghostty-theme.conf kitty-theme.conf mako.conf hyprlock-colors.conf; do
+    assert_true "dotfiles generated state/$sf" test -f "$dot_tmp/.local/state/novaarch/current/$sf"
+done
+assert_true "dotfiles generated omarchy colors.toml" test -f "$dot_tmp/.local/state/omarchy/current/theme/colors.toml"
+assert_true "dotfiles generated omarchy shell.toml" test -f "$dot_tmp/.local/state/omarchy/current/theme/shell.toml"
+assert_true "novaarch-theme supports --from-wallpaper" grep -qF -- '--from-wallpaper' "$DOTFILES_BUNDLED/bin/novaarch-theme"
+bin_count=$(find "$dot_tmp/.local/bin" -maxdepth 1 -type f -executable | wc -l)
+assert_eq "dotfiles installed all 11 executable helper scripts as copies" "11" "$bin_count"
+printf '# user custom\n' >>"$dot_tmp/.config/ghostty/config"
+printf '# user local\n' >>"$dot_tmp/.config/hypr/local.lua"
+assert_true "bundled dotfiles/install.sh is idempotent on second run" env -u WAYLAND_DISPLAY -u HYPRLAND_INSTANCE_SIGNATURE \
+    HOME="$dot_tmp" XDG_CONFIG_HOME="$dot_tmp/.config" XDG_STATE_HOME="$dot_tmp/.local/state" \
+    "$DOTFILES_BUNDLED/install.sh" >/dev/null
+assert_true "user edit in ghostty/config preserved" grep -q '# user custom' "$dot_tmp/.config/ghostty/config"
+assert_true "user edit in hypr/local.lua preserved" grep -q '# user local' "$dot_tmp/.config/hypr/local.lua"
+rm -rf "$dot_tmp"
 
 echo "=== Summary: $PASS passed, $FAIL failed ==="
 [[ "$FAIL" -eq 0 ]]

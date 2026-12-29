@@ -5,7 +5,7 @@ set -euo pipefail
 # 1. Arch & AUR packages (via yay / paru / pacman)
 # 2. System novaarch-* tools & roles.sh (SHA-256 manifest, preserves user edits as .novaarch-new)
 # 3. Installed role profiles (novaarch-role sync)
-# 4. User dotfiles (~/.dotfiles auto-stash + pull + managed copy sync)
+# 4. Bundled Nova Arch dotfiles + optional custom ~/.dotfiles override
 
 DEFAULT_REPO="https://github.com/The-darknova/nova-arch.git"
 DEFAULT_BRANCH="main"
@@ -123,7 +123,7 @@ usage() {
 Usage: novaarch-update [options]
 
 Updates Arch/AUR packages, Nova Arch system tools (conflict-free), installed
-role profiles, and user dotfiles (~/.dotfiles).
+role profiles, bundled dotfiles (/usr/share/novaarch/dotfiles), and optional ~/.dotfiles.
 
 Options:
   --skip-packages      Skip pacman/yay/paru system package upgrade
@@ -186,6 +186,12 @@ run_system_root_step() {
             "airootfs/usr/local/bin/novaarch-snapshot:/usr/local/bin/novaarch-snapshot:0755" \
             "airootfs/usr/local/bin/novaarch-security:/usr/local/bin/novaarch-security:0755" \
             "airootfs/usr/local/bin/novaarch-hyprland-session:/usr/local/bin/novaarch-hyprland-session:0755" \
+            "airootfs/usr/local/bin/novaarch-shell:/usr/local/bin/novaarch-shell:0755" \
+            "airootfs/usr/local/bin/novaarch-plugin:/usr/local/bin/novaarch-plugin:0755" \
+            "airootfs/usr/local/bin/novaarch-bar:/usr/local/bin/novaarch-bar:0755" \
+            "airootfs/usr/local/bin/novaarch-osd:/usr/local/bin/novaarch-osd:0755" \
+            "airootfs/usr/local/bin/novaarch-wallpaper:/usr/local/bin/novaarch-wallpaper:0755" \
+            "airootfs/usr/local/bin/novaarch-omarchy-shim:/usr/local/bin/novaarch-omarchy-shim:0755" \
             "airootfs/usr/local/bin/novaarch-update:/usr/local/bin/novaarch-update:0755"; do
             src="${SYSTEM_REPO_DIR}/${entry%%:*}"
             local rest="${entry#*:}"
@@ -195,6 +201,31 @@ run_system_root_step() {
                 sync_managed_file "$src" "$dst" "$mode" "$SYSTEM_MANIFEST" "$force_system"
             fi
         done
+
+        if [[ -x /usr/local/bin/novaarch-omarchy-shim ]]; then
+            /usr/local/bin/novaarch-omarchy-shim --install-links /usr/local/bin
+        fi
+        if [[ -d "${SYSTEM_REPO_DIR}/airootfs/usr/share/novaarch/omarchy-compat" ]]; then
+            mkdir -p /usr/share/novaarch/omarchy-compat
+            if command -v rsync >/dev/null 2>&1; then
+                rsync -a --delete "${SYSTEM_REPO_DIR}/airootfs/usr/share/novaarch/omarchy-compat/" /usr/share/novaarch/omarchy-compat/
+            else
+                cp -a "${SYSTEM_REPO_DIR}/airootfs/usr/share/novaarch/omarchy-compat/." /usr/share/novaarch/omarchy-compat/
+            fi
+            for pam_f in omarchy-lock-password omarchy-lock-fingerprint; do
+                if [[ -f "/usr/share/novaarch/omarchy-compat/default/pam/${pam_f}" && ! -f "/etc/pam.d/${pam_f}" ]]; then
+                    install -m 644 "/usr/share/novaarch/omarchy-compat/default/pam/${pam_f}" "/etc/pam.d/${pam_f}"
+                fi
+            done
+        fi
+        if [[ -d "${SYSTEM_REPO_DIR}/airootfs/usr/share/novaarch/dotfiles" ]]; then
+            mkdir -p /usr/share/novaarch/dotfiles
+            if command -v rsync >/dev/null 2>&1; then
+                rsync -a --delete "${SYSTEM_REPO_DIR}/airootfs/usr/share/novaarch/dotfiles/" /usr/share/novaarch/dotfiles/
+            else
+                cp -a "${SYSTEM_REPO_DIR}/airootfs/usr/share/novaarch/dotfiles/." /usr/share/novaarch/dotfiles/
+            fi
+        fi
     fi
 
     if [[ "$skip_roles" -eq 0 && -x /usr/local/bin/novaarch-role ]]; then
@@ -274,21 +305,31 @@ main() {
         elevate_run "${root_args[@]}"
     fi
 
-    # 3. User dotfiles (conflict-free managed copies)
-    if [[ "$skip_dotfiles" -eq 0 && "$EUID" -ne 0 && -d "$HOME/.dotfiles/.git" ]]; then
-        echo "==> Updating dotfiles..."
-        if [[ -n "$(git -C "$HOME/.dotfiles" status --porcelain)" ]]; then
-            local stash_msg
-            stash_msg="novaarch-update auto-stash $(date -u +%Y%m%dT%H%M%SZ)"
-            git -C "$HOME/.dotfiles" stash push -u -m "$stash_msg" >/dev/null
-            printf 'Notice: stashed local changes in ~/.dotfiles (%s)\n' "$stash_msg"
-        fi
-        git -C "$HOME/.dotfiles" pull --ff-only
-        if [[ -x "$HOME/.dotfiles/install.sh" ]]; then
+    # 3. Bundled Nova Arch dotfiles + optional ~/.dotfiles override (conflict-free managed copies)
+    if [[ "$skip_dotfiles" -eq 0 && "$EUID" -ne 0 ]]; then
+        if [[ -x /usr/share/novaarch/dotfiles/install.sh ]]; then
+            echo "==> Syncing bundled Nova Arch dotfiles..."
             if [[ "$force_dotfiles" -eq 1 ]]; then
-                "$HOME/.dotfiles/install.sh" --force
+                /usr/share/novaarch/dotfiles/install.sh --force
             else
-                "$HOME/.dotfiles/install.sh"
+                /usr/share/novaarch/dotfiles/install.sh
+            fi
+        fi
+        if [[ -d "$HOME/.dotfiles/.git" ]]; then
+            echo "==> Updating custom ~/.dotfiles override..."
+            if [[ -n "$(git -C "$HOME/.dotfiles" status --porcelain)" ]]; then
+                local stash_msg
+                stash_msg="novaarch-update auto-stash $(date -u +%Y%m%dT%H%M%SZ)"
+                git -C "$HOME/.dotfiles" stash push -u -m "$stash_msg" >/dev/null
+                printf 'Notice: stashed local changes in ~/.dotfiles (%s)\n' "$stash_msg"
+            fi
+            git -C "$HOME/.dotfiles" pull --ff-only
+            if [[ -x "$HOME/.dotfiles/install.sh" ]]; then
+                if [[ "$force_dotfiles" -eq 1 ]]; then
+                    "$HOME/.dotfiles/install.sh" --force
+                else
+                    "$HOME/.dotfiles/install.sh"
+                fi
             fi
         fi
     fi

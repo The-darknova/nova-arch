@@ -1,0 +1,69 @@
+@import "theme.css";
+
+* {
+  font-family: "BitstromWera Nerd Font", monospace;
+  font-size: 12px;
+  border: none;
+  border-radius: 0;
+  min-height: 0;
+}
+
+window#waybar {
+  background: @bg;
+  color: @fg;
+  border: 1px solid @border;
+  border-radius: 10px;
+}
+
+#workspaces {
+  padding: 0 4px;
+}
+
+#workspaces button {
+  padding: 2px 8px;
+  margin: 3px 2px;
+  color: @muted;
+  border-radius: 6px;
+}
+
+#workspaces button.active {
+  color: @accent;
+  background: @surface;
+}
+
+#workspaces button.urgent {
+  color: @urgent;
+}
+
+#clock {
+  font-weight: bold;
+  padding: 0 12px;
+}
+
+#language,
+#tray,
+#cpu,
+#memory,
+#disk,
+#bluetooth,
+#network,
+#wireplumber,
+#battery {
+  padding: 0 8px;
+  margin: 3px 0;
+}
+
+#battery.warning:not(.charging) {
+  color: @yellow;
+}
+
+#battery.critical:not(.charging) {
+  color: @urgent;
+}
+
+#network.disconnected,
+#wireplumber.muted {
+  color: @muted;
+}
+
+@import "local.css";

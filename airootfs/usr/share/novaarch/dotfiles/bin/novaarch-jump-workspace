@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Jump to a workspace by number or name via wofi
+existing=$(hyprctl workspaces -j 2>/dev/null | jq -r '.[].name' | sort -V || true)
+workspace=$(printf "%s\n" "$existing" | wofi --dmenu --prompt "Workspace:" || true)
+workspace="${workspace//\"/}"
+[[ -n "$workspace" ]] || exit 0
+
+hyprctl eval "hl.dispatch(hl.dsp.focus({ workspace = \"$workspace\" }))" >/dev/null 2>&1 || true

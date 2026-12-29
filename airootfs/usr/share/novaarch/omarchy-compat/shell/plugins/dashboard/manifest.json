@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "id": "novaarch.dashboard",
+  "name": "Nova Arch Dashboard",
+  "version": "1.0.0",
+  "author": "Nova Arch",
+  "description": "Caelestia-inspired dashboard and control center with live telemetry, media player, sliders, and quick toggles",
+  "kinds": ["bar-widget", "overlay"],
+  "keepLoaded": true,
+  "entryPoints": {
+    "barWidget": "BarWidget.qml",
+    "overlay": "Dashboard.qml"
+  },
+  "barWidget": {
+    "displayName": "Dashboard",
+    "description": "Open Nova Arch Dashboard & Control Center",
+    "category": "System",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}

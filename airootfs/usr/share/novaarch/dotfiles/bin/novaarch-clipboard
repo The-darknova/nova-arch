@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Clipboard history picker using cliphist + wofi + wl-copy
+for cmd in cliphist wofi wl-copy; do
+    if ! command -v "$cmd" >/dev/null 2>&1; then
+        echo "Missing required command: $cmd" >&2
+        exit 1
+    fi
+done
+
+cliphist list | wofi --dmenu --prompt "Clipboard:" | cliphist decode | wl-copy

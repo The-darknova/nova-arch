@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Floating TUI package searcher & installer for Arch repos + AUR
+if command -v yay >/dev/null 2>&1; then
+    HELPER="yay"
+elif command -v paru >/dev/null 2>&1; then
+    HELPER="paru"
+else
+    HELPER="pacman"
+fi
+
+if [[ "$HELPER" == "pacman" ]]; then
+    PKGS=$(pacman -Slq | fzf --multi --prompt="Install (pacman) > " \
+        --preview 'pacman -Si {1}' \
+        --preview-window=right:55%:wrap \
+        --header="Tab: multi-select | Enter: install | Esc: cancel") || exit 0
+    [[ -n "$PKGS" ]] && echo "$PKGS" | xargs -r sudo pacman -S
+else
+    PKGS=$($HELPER -Slq | fzf --multi --prompt="Install ($HELPER: Repo + AUR) > " \
+        --preview "$HELPER -Si {1}" \
+        --preview-window=right:55%:wrap \
+        --header="Tab: multi-select | Enter: install | Esc: cancel") || exit 0
+    [[ -n "$PKGS" ]] && echo "$PKGS" | xargs -r "$HELPER" -S
+fi
+
+echo
+read -rp "Done. Press Enter to close..." _

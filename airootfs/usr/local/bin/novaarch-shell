@@ -1,0 +1,322 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Manages the Nova Arch Quickshell runtime (Omarchy widget plugin host)
+# and switching between the default Quickshell bar and Waybar fallback.
+
+export OMARCHY_PATH="${OMARCHY_PATH:-/usr/share/novaarch/omarchy-compat}"
+CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
+STATE_HOME="${XDG_STATE_HOME:-$HOME/.local/state}"
+BACKEND_FILE="${STATE_HOME}/novaarch/bar-backend"
+PLUGINS_DIR="${CONFIG_HOME}/omarchy/plugins"
+THEME_DIR="${STATE_HOME}/omarchy/current/theme"
+
+usage() {
+    cat <<'EOF'
+Usage: novaarch-shell <command> [args...]
+
+Commands:
+  start                 Launch and supervise the Quickshell bar
+  stop                  Stop the running Quickshell bar
+  restart               Restart the Quickshell bar
+  status                Show shell runtime status and active bar backend
+  ipc [-q] <target> <method> [args...]
+                        Send an IPC call to the running shell
+  reload                Reload all plugins in the running shell
+  rescan                Rescan ~/.config/omarchy/plugins for changes
+  dock <on|off>         Enable or disable the optional auto-hide dock
+  use-quickshell        Set Quickshell as the default bar backend
+  use-waybar            Set Waybar as the default bar backend
+EOF
+}
+
+ensure_runtime_dirs() {
+    mkdir -p "$PLUGINS_DIR" "$THEME_DIR"
+    if [[ ! -f "$THEME_DIR/colors.toml" && -f "$OMARCHY_PATH/default/theme/colors.toml" ]]; then
+        cp "$OMARCHY_PATH/default/theme/colors.toml" "$THEME_DIR/colors.toml"
+    fi
+    if [[ ! -f "$THEME_DIR/shell.toml" && -f "$OMARCHY_PATH/default/theme/shell.toml" ]]; then
+        cp "$OMARCHY_PATH/default/theme/shell.toml" "$THEME_DIR/shell.toml"
+    fi
+}
+
+recover_wayland_display() {
+    local runtime_dir="${XDG_RUNTIME_DIR:-/run/user/$UID}"
+    local display_socket="${WAYLAND_DISPLAY:-}"
+    if [[ "$display_socket" != /* ]]; then
+        display_socket="${runtime_dir}/${display_socket}"
+    fi
+    if [[ -z "${WAYLAND_DISPLAY:-}" || ! -S "$display_socket" ]]; then
+        local sock
+        sock=$(find "$runtime_dir" -maxdepth 1 -type s -name 'wayland-[0-9]*' 2>/dev/null | sort | tail -n 1 || true)
+        if [[ -n "$sock" ]]; then
+            WAYLAND_DISPLAY="$(basename "$sock")"
+            export WAYLAND_DISPLAY
+        fi
+    fi
+}
+
+compositor_alive() {
+    local attempt
+    for attempt in 1 2 3; do
+        if hyprctl -j monitors >/dev/null 2>&1; then
+            return 0
+        fi
+        if (( attempt < 3 )); then
+            sleep 0.5
+        fi
+    done
+    return 1
+}
+
+cmd_ipc() {
+    local quiet=0
+    if [[ "${1:-}" == "-q" ]]; then
+        quiet=1
+        shift
+    fi
+
+    if (( $# < 2 )); then
+        if (( quiet )); then
+            return 0
+        fi
+        printf 'Usage: novaarch-shell ipc [-q] <target> <method> [args...]\n' >&2
+        return 1
+    fi
+
+    if [[ ! -f "$OMARCHY_PATH/shell/shell.qml" ]]; then
+        if (( quiet )); then
+            return 0
+        fi
+        printf 'novaarch-shell: shell config not found: %s/shell/shell.qml\n' "$OMARCHY_PATH" >&2
+        return 1
+    fi
+
+    recover_wayland_display
+    if [[ -z "${WAYLAND_DISPLAY:-}" ]]; then
+        if (( quiet )); then
+            return 0
+        fi
+        printf 'novaarch-shell: WAYLAND_DISPLAY not found; shell is not running\n' >&2
+        return 1
+    fi
+
+    if [[ "$1" == "shell" && ( "$2" == "summon" || "$2" == "toggle" ) ]] && (( $# == 3 )); then
+        set -- "$1" "$2" "$3" "{}"
+    fi
+
+    local runtime_dir="${XDG_RUNTIME_DIR:-/run/user/$UID}"
+    local socket_id socket request
+    socket_id=$(printf '%s\n%s' "$OMARCHY_PATH/shell" "$WAYLAND_DISPLAY" | md5sum | awk '{print $1}')
+    socket="${runtime_dir}/omarchy-shell-${socket_id:0:16}.sock"
+    request="$*"
+
+    if [[ -S "$socket" && "$request" != *$'\x1e'* && "$request" != *$'\x1f'* ]] && command -v socat >/dev/null 2>&1; then
+        local saved_ifs="$IFS" payload reply
+        IFS=$'\x1f'
+        payload="$*"$'\x1e'
+        IFS="$saved_ifs"
+        if reply=$(printf '%s' "$payload" | socat -t "${OMARCHY_SHELL_IPC_TIMEOUT:-2}" - "UNIX-CONNECT:${socket}" 2>/dev/null); then
+            reply="${reply%$'\x1e'}"
+            if [[ "$reply" == OK$'\x1f'* ]]; then
+                local out="${reply#OK$'\x1f'}"
+                if (( ! quiet )) && [[ -n "$out" ]]; then
+                    printf '%s\n' "$out"
+                fi
+                return 0
+            fi
+        fi
+    fi
+
+    if ! command -v quickshell >/dev/null 2>&1; then
+        if (( quiet )); then
+            return 0
+        fi
+        printf 'novaarch-shell: quickshell is not installed\n' >&2
+        return 1
+    fi
+
+    if (( quiet )); then
+        quickshell ipc -p "$OMARCHY_PATH/shell" call "$@" >/dev/null 2>&1 || true
+        return 0
+    fi
+    quickshell ipc -p "$OMARCHY_PATH/shell" call "$@"
+}
+
+cmd_start() {
+    ensure_runtime_dirs
+    if ! command -v quickshell >/dev/null 2>&1; then
+        printf 'novaarch-shell: quickshell is not installed\n' >&2
+        return 1
+    fi
+    if [[ ! -f "$OMARCHY_PATH/shell/shell.qml" ]]; then
+        printf 'novaarch-shell: shell.qml not found in %s/shell\n' "$OMARCHY_PATH" >&2
+        return 1
+    fi
+
+    # Release org.freedesktop.Notifications and Polkit agent for Quickshell services.
+    pkill -x mako 2>/dev/null || true
+    pkill -x hyprpolkitagent 2>/dev/null || true
+
+    local terminating=0
+    local shell_pid=""
+
+    _stop_child() {
+        terminating=1
+        if [[ -n "$shell_pid" ]]; then
+            kill -TERM "$shell_pid" 2>/dev/null || true
+        fi
+    }
+    trap _stop_child HUP INT TERM
+
+    local attempts=0
+    local window_started=$SECONDS
+
+    while true; do
+        (( terminating )) && return 0
+
+        if command -v systemd-cat >/dev/null 2>&1; then
+            OMARCHY_PATH="$OMARCHY_PATH" \
+                MALLOC_CONF="${MALLOC_CONF:-narenas:2,tcache_max:4096,background_thread:true,dirty_decay_ms:1000,muzzy_decay_ms:0,thp:never}" \
+                QS_DISABLE_FILE_WATCHER=1 QS_NO_RELOAD_POPUP=1 QS_DISABLE_CRASH_HANDLER=1 \
+                systemd-cat -t novaarch-shell -- quickshell -n -p "$OMARCHY_PATH/shell" &
+        else
+            OMARCHY_PATH="$OMARCHY_PATH" \
+                MALLOC_CONF="${MALLOC_CONF:-narenas:2,tcache_max:4096,background_thread:true,dirty_decay_ms:1000,muzzy_decay_ms:0,thp:never}" \
+                QS_DISABLE_FILE_WATCHER=1 QS_NO_RELOAD_POPUP=1 QS_DISABLE_CRASH_HANDLER=1 \
+                quickshell -n -p "$OMARCHY_PATH/shell" &
+        fi
+        shell_pid=$!
+
+        local status=0
+        while true; do
+            if wait "$shell_pid"; then
+                status=0
+            else
+                status=$?
+            fi
+            kill -0 "$shell_pid" 2>/dev/null || break
+        done
+        shell_pid=""
+
+        (( terminating )) && return 0
+        (( status == 0 )) && return 0
+
+        compositor_alive || return 0
+
+        if (( SECONDS - window_started > 60 )); then
+            attempts=0
+            window_started=$SECONDS
+        fi
+        attempts=$(( attempts + 1 ))
+        if (( attempts > 5 )); then
+            printf 'novaarch-shell: giving up after %d restarts in under a minute\n' "$attempts" >&2
+            return 1
+        fi
+        sleep 1
+    done
+}
+
+cmd_stop() {
+    if command -v quickshell >/dev/null 2>&1; then
+        timeout 15 quickshell kill -p "$OMARCHY_PATH/shell" --any-display >/dev/null 2>&1 || true
+    fi
+}
+
+cmd_restart() {
+    cmd_stop
+    sleep 0.2
+    if command -v hyprctl >/dev/null 2>&1 && [[ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]]; then
+        hyprctl dispatch 'hl.dsp.exec_cmd("novaarch-shell start")' >/dev/null 2>&1 || {
+            nohup novaarch-shell start >/dev/null 2>&1 &
+        }
+    else
+        nohup novaarch-shell start >/dev/null 2>&1 &
+    fi
+
+    local deadline=$(( SECONDS + 20 ))
+    while (( SECONDS < deadline )); do
+        if cmd_ipc shell ping >/dev/null 2>&1; then
+            return 0
+        fi
+        sleep 0.2
+    done
+    printf 'novaarch-shell: restarted, waiting for IPC timed out\n' >&2
+    return 1
+}
+
+cmd_status() {
+    local backend="quickshell"
+    if [[ -f "$BACKEND_FILE" ]]; then
+        backend="$(cat "$BACKEND_FILE")"
+    fi
+    printf 'Bar backend: %s\n' "$backend"
+    printf 'OMARCHY_PATH: %s\n' "$OMARCHY_PATH"
+    if cmd_ipc shell ping >/dev/null 2>&1; then
+        printf 'Quickshell: running\n'
+    else
+        printf 'Quickshell: stopped\n'
+    fi
+}
+
+cmd_use_backend() {
+    local target="$1"
+    mkdir -p "$(dirname "$BACKEND_FILE")"
+    printf '%s\n' "$target" >"$BACKEND_FILE"
+    printf 'Default bar backend set to: %s\n' "$target"
+
+    if [[ -n "${WAYLAND_DISPLAY:-}" ]]; then
+        if [[ "$target" == "waybar" ]]; then
+            cmd_stop
+            pkill -x waybar 2>/dev/null || true
+            if command -v waybar >/dev/null 2>&1; then
+                nohup waybar >/dev/null 2>&1 &
+            fi
+            if command -v mako >/dev/null 2>&1 && ! pgrep -x mako >/dev/null 2>&1; then
+                nohup mako >/dev/null 2>&1 &
+            fi
+            if [[ -x /usr/lib/hyprpolkitagent/hyprpolkitagent ]] && ! pgrep -x hyprpolkitagent >/dev/null 2>&1; then
+                nohup /usr/lib/hyprpolkitagent/hyprpolkitagent >/dev/null 2>&1 &
+            fi
+        else
+            pkill -x waybar 2>/dev/null || true
+            pkill -x mako 2>/dev/null || true
+            pkill -x hyprpolkitagent 2>/dev/null || true
+            cmd_restart || true
+        fi
+    fi
+}
+
+main() {
+    local cmd="${1:-status}"
+    shift || true
+
+    case "$cmd" in
+        start)          cmd_start "$@" ;;
+        stop)           cmd_stop "$@" ;;
+        restart)        cmd_restart "$@" ;;
+        status)         cmd_status "$@" ;;
+        ipc)            cmd_ipc "$@" ;;
+        reload)         cmd_ipc shell reloadPlugins ;;
+        rescan)         cmd_ipc shell rescanPlugins ;;
+        dock)
+            case "${1:-}" in
+                on|enable)   novaarch-plugin enable omarchy.dock ;;
+                off|disable) novaarch-plugin disable omarchy.dock ;;
+                *) printf 'Usage: novaarch-shell dock <on|off>\n' >&2; exit 1 ;;
+            esac
+            ;;
+        use-quickshell) cmd_use_backend quickshell ;;
+        use-waybar)     cmd_use_backend waybar ;;
+        -h|--help)      usage ;;
+        *)
+            printf 'novaarch-shell: unknown command "%s"\n' "$cmd" >&2
+            usage >&2
+            exit 1
+            ;;
+    esac
+}
+
+if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
+    main "$@"
+fi

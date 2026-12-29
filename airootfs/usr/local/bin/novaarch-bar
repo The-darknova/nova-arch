@@ -1,0 +1,264 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Manages the Nova Arch Quickshell bar layout in ~/.config/omarchy/shell.json.
+
+export OMARCHY_PATH="${OMARCHY_PATH:-/usr/share/novaarch/omarchy-compat}"
+CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
+CONFIG_FILE="${CONFIG_HOME}/omarchy/shell.json"
+DEFAULTS_FILE="${OMARCHY_PATH}/config/omarchy/shell.json"
+
+fail() {
+    printf 'novaarch-bar: %s\n' "$*" >&2
+    exit 1
+}
+
+usage() {
+    cat <<'EOF'
+Usage: novaarch-bar <command> [args...]
+
+Commands:
+  use <id>                        Use a bar plugin as the active bar
+  reset                           Return to the built-in bar
+  defaults                        Restore default shell.json layout
+  position [top|bottom|left|right]
+                                  Get or set bar position
+  background [opaque|glassy|none|cycle]
+                                  Get or set bar background
+  put <id> [placement]            Add a widget if not already on the bar
+  move <id> [placement]           Move a widget within or across sections
+  set <id> <key> <value> [--json] Set a per-widget option
+  get <id> <key>                  Get a per-widget option
+  sync-glass                      No-op compatibility hook for Bar.qml
+EOF
+}
+
+source_file() {
+    if [[ -s "$CONFIG_FILE" ]]; then
+        printf '%s\n' "$CONFIG_FILE"
+    else
+        printf '%s\n' "$DEFAULTS_FILE"
+    fi
+}
+
+commit_jq() {
+    local program="$1"
+    shift
+    mkdir -p "$(dirname "$CONFIG_FILE")"
+    local tmp
+    tmp=$(mktemp "${CONFIG_FILE}.XXXXXX")
+    if ! jq -S -e "$@" "$program" "$(source_file)" >"$tmp"; then
+        rm -f "$tmp"
+        fail "failed to update $CONFIG_FILE"
+    fi
+    mv "$tmp" "$CONFIG_FILE"
+    if command -v novaarch-shell >/dev/null 2>&1; then
+        novaarch-shell ipc -q shell reloadConfig || true
+    fi
+}
+
+validate_section() {
+    [[ "$1" =~ ^(left|centerBegin|center|centerEnd|right)$ ]] \
+        || fail "section must be left, centerBegin, center, centerEnd, or right"
+}
+
+parse_placement() {
+    PLACE_SECTION=""
+    PLACE_INDEX=""
+    if (( $# > 0 )) && [[ "$1" != --* ]]; then
+        PLACE_SECTION="$1"
+        shift
+    fi
+    while (( $# > 0 )); do
+        case "$1" in
+            --section)
+                PLACE_SECTION="${2:-}"
+                shift 2
+                ;;
+            --index)
+                PLACE_INDEX="${2:-}"
+                shift 2
+                ;;
+            --before|--after|--from-section|--from-index)
+                shift 2
+                ;;
+            *)
+                fail "unknown placement option: $1"
+                ;;
+        esac
+    done
+    if [[ "$PLACE_SECTION" == "tray" ]]; then
+        PLACE_SECTION="right"
+    fi
+    if [[ -n "$PLACE_SECTION" ]]; then
+        validate_section "$PLACE_SECTION"
+    fi
+    if [[ -n "$PLACE_INDEX" && ! "$PLACE_INDEX" =~ ^[0-9]+$ ]]; then
+        fail "index must be a non-negative integer"
+    fi
+}
+
+cmd_use() {
+    local id="${1:-}"
+    [[ -n "$id" ]] || fail "bar plugin id is required"
+    novaarch-plugin catalog | jq -e --arg id "$id" '
+      any(.[]; (.kinds | index("bar")) and .barPath != null and .id == $id)
+    ' >/dev/null || fail "bar plugin '$id' not found in catalog"
+    commit_jq '.version = 1 | .bar = (.bar // {}) | .bar.plugin = $id' --arg id "$id"
+    printf 'Active bar set to %s\n' "$id"
+}
+
+cmd_reset() {
+    commit_jq '.version = 1 | if (.bar | type) == "object" then del(.bar.plugin) else . end'
+    printf 'Active bar reset to built-in\n'
+}
+
+cmd_defaults() {
+    [[ -f "$DEFAULTS_FILE" ]] || fail "defaults file not found: $DEFAULTS_FILE"
+    mkdir -p "$(dirname "$CONFIG_FILE")"
+    cp "$DEFAULTS_FILE" "$CONFIG_FILE"
+    if command -v novaarch-shell >/dev/null 2>&1; then
+        novaarch-shell ipc -q shell reloadConfig || true
+    fi
+    printf 'Restored default bar layout\n'
+}
+
+cmd_position() {
+    local pos="${1:-}"
+    if [[ -z "$pos" ]]; then
+        jq -r '.bar.position // "top"' "$(source_file)"
+        return 0
+    fi
+    [[ "$pos" =~ ^(top|bottom|left|right)$ ]] || fail "position must be top, bottom, left, or right"
+    commit_jq '.version = 1 | .bar = (.bar // {}) | .bar.position = $pos' --arg pos "$pos"
+}
+
+cmd_background() {
+    local bg="${1:-}"
+    if [[ -z "$bg" ]]; then
+        jq -r '.bar.background // "none"' "$(source_file)"
+        return 0
+    fi
+    if [[ "$bg" == "cycle" ]]; then
+        local cur
+        cur=$(jq -r '.bar.background // "none"' "$(source_file)")
+        case "$cur" in
+            none)   bg="glassy" ;;
+            glassy) bg="opaque" ;;
+            *)      bg="none" ;;
+        esac
+    fi
+    [[ "$bg" =~ ^(opaque|glassy|none)$ ]] || fail "background must be opaque, glassy, none, or cycle"
+    commit_jq '.version = 1 | .bar = (.bar // {}) | .bar.background = $bg' --arg bg "$bg"
+}
+
+cmd_put() {
+    local id="${1:-}"
+    [[ -n "$id" ]] || fail "widget id is required"
+    shift
+    parse_placement "$@"
+    local sec="${PLACE_SECTION:-right}"
+    commit_jq '
+      .version = 1
+      | .bar = (.bar // {})
+      | .bar.layout = (.bar.layout // {left:[],centerBegin:[],center:[],centerEnd:[],right:[]})
+      | .bar.layout[$sec] = (.bar.layout[$sec] // [])
+      | if ([.bar.layout[]?[]? | (if type == "object" then .id else . end)] | index($id)) == null then
+          if $idx == "" then
+            .bar.layout[$sec] += [{id: $id}]
+          else
+            ($idx | tonumber) as $i
+            | .bar.layout[$sec] = (.bar.layout[$sec][0:$i] + [{id: $id}] + .bar.layout[$sec][$i:])
+          end
+        else . end
+    ' --arg id "$id" --arg sec "$sec" --arg idx "${PLACE_INDEX:-}"
+}
+
+cmd_move() {
+    local id="${1:-}"
+    [[ -n "$id" ]] || fail "widget id is required"
+    shift
+    parse_placement "$@"
+    local sec="${PLACE_SECTION:-right}"
+    commit_jq '
+      .version = 1
+      | .bar = (.bar // {})
+      | .bar.layout = (.bar.layout // {left:[],centerBegin:[],center:[],centerEnd:[],right:[]})
+      | ([.bar.layout[]?[]? | select((if type == "object" then .id else . end) == $id)][0] // {id: $id}) as $entry
+      | .bar.layout |= with_entries(.value = ((.value // []) | map(select((if type == "object" then .id else . end) != $id))))
+      | .bar.layout[$sec] = (.bar.layout[$sec] // [])
+      | if $idx == "" then
+          .bar.layout[$sec] += [$entry]
+        else
+          ($idx | tonumber) as $i
+          | .bar.layout[$sec] = (.bar.layout[$sec][0:$i] + [$entry] + .bar.layout[$sec][$i:])
+        end
+    ' --arg id "$id" --arg sec "$sec" --arg idx "${PLACE_INDEX:-}"
+}
+
+cmd_set() {
+    local id="${1:-}"
+    local key="${2:-}"
+    local val="${3:-}"
+    [[ -n "$id" && -n "$key" && $# -ge 3 ]] || fail "usage: novaarch-bar set <id> <key> <value> [--json]"
+    shift 3
+    local is_json=0
+    if [[ "${1:-}" == "--json" ]]; then
+        is_json=1
+    fi
+    if (( is_json )); then
+        commit_jq '
+          .version = 1
+          | .bar.layout |= with_entries(.value = ((.value // []) | map(
+              if (if type == "object" then .id else . end) == $id
+              then (if type == "object" then . else {id: .} end) + {($k): $v}
+              else . end
+            )))
+        ' --arg id "$id" --arg k "$key" --argjson v "$val"
+    else
+        commit_jq '
+          .version = 1
+          | .bar.layout |= with_entries(.value = ((.value // []) | map(
+              if (if type == "object" then .id else . end) == $id
+              then (if type == "object" then . else {id: .} end) + {($k): $v}
+              else . end
+            )))
+        ' --arg id "$id" --arg k "$key" --arg v "$val"
+    fi
+}
+
+cmd_get() {
+    local id="${1:-}"
+    local key="${2:-}"
+    [[ -n "$id" && -n "$key" ]] || fail "usage: novaarch-bar get <id> <key>"
+    jq -r --arg id "$id" --arg k "$key" '
+      [.bar.layout[]?[]? | select((if type == "object" then .id else . end) == $id)][0][$k] // empty
+    ' "$(source_file)"
+}
+
+main() {
+    local cmd="${1:-}"
+    shift || true
+    case "$cmd" in
+        use)        cmd_use "$@" ;;
+        reset)      cmd_reset "$@" ;;
+        defaults)   cmd_defaults "$@" ;;
+        position)   cmd_position "$@" ;;
+        background) cmd_background "$@" ;;
+        put)        cmd_put "$@" ;;
+        move)       cmd_move "$@" ;;
+        set)        cmd_set "$@" ;;
+        get)        cmd_get "$@" ;;
+        sync-glass) return 0 ;;
+        -h|--help|"") usage ;;
+        *)
+            printf 'novaarch-bar: unknown command "%s"\n' "$cmd" >&2
+            usage >&2
+            exit 1
+            ;;
+    esac
+}
+
+if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
+    main "$@"
+fi

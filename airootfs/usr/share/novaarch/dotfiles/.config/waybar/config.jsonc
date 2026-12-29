@@ -1,0 +1,89 @@
+{
+  "layer": "top",
+  "position": "top",
+  "height": 30,
+  "margin-top": 8,
+  "margin-left": 10,
+  "margin-right": 10,
+  "spacing": 4,
+  "modules-left": [
+    "hyprland/workspaces"
+  ],
+  "modules-center": [
+    "clock"
+  ],
+  "modules-right": [
+    "hyprland/language",
+    "tray",
+    "cpu",
+    "memory",
+    "disk",
+    "bluetooth",
+    "network",
+    "wireplumber",
+    "battery"
+  ],
+  "hyprland/workspaces": {
+    "format": "{id}",
+    "on-click": "activate",
+    "sort-by-number": true
+  },
+  "clock": {
+    "format": "{:%a %d %b %I:%M %p}",
+    "format-alt": "{:%d %B W%V %Y}",
+    "tooltip-format": "<big>{:%Y %B}</big>\n<tt><small>{calendar}</small></tt>"
+  },
+  "hyprland/language": {
+    "format": "{}",
+    "format-en": "US",
+    "format-fr": "FR"
+  },
+  "tray": {
+    "icon-size": 14,
+    "spacing": 6
+  },
+  "cpu": {
+    "format": "CPU {usage}%",
+    "on-click": "ghostty -e btop"
+  },
+  "memory": {
+    "format": "RAM {percentage}%",
+    "on-click": "ghostty -e btop"
+  },
+  "disk": {
+    "interval": 60,
+    "path": "/",
+    "format": "SSD {percentage_used}%"
+  },
+  "bluetooth": {
+    "format": "BT",
+    "format-connected": "BT {num_connections}",
+    "format-disabled": "BT OFF",
+    "tooltip-format": "{controller_alias}\t{controller_address}",
+    "tooltip-format-connected": "{device_enumerate}",
+    "on-click": "blueman-manager"
+  },
+  "network": {
+    "format-wifi": "{essid} {signalStrength}%",
+    "format-ethernet": "ETH",
+    "format-disconnected": "OFFLINE",
+    "tooltip-format": "{ifname}: {ipaddr}/{cidr}",
+    "on-click": "nm-connection-editor"
+  },
+  "wireplumber": {
+    "format": "VOL {volume}%",
+    "format-muted": "MUTE",
+    "on-click": "pavucontrol",
+    "on-click-right": "novaarch-volume mute-toggle",
+    "scroll-step": 5
+  },
+  "battery": {
+    "states": {
+      "warning": 30,
+      "critical": 15
+    },
+    "format": "BAT {capacity}%",
+    "format-charging": "CHG {capacity}%",
+    "format-plugged": "AC {capacity}%"
+  }
+}

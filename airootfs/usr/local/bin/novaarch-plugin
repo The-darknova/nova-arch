@@ -1,0 +1,548 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Omarchy-compatible widget plugin manager for Nova Arch.
+# Manages plugins under ~/.config/omarchy/plugins/ and state in ~/.config/omarchy/shell.json.
+
+export OMARCHY_PATH="${OMARCHY_PATH:-/usr/share/novaarch/omarchy-compat}"
+CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
+PLUGINS_DIR="${CONFIG_HOME}/omarchy/plugins"
+CONFIG_FILE="${CONFIG_HOME}/omarchy/shell.json"
+DEFAULTS_FILE="${OMARCHY_PATH}/config/omarchy/shell.json"
+
+fail() {
+    printf 'novaarch-plugin: %s\n' "$*" >&2
+    exit 1
+}
+
+usage() {
+    cat <<'EOF'
+Usage: novaarch-plugin <command> [args...]
+
+Commands:
+  list [--json]                     List discovered built-in and user plugins
+  catalog                           Emit plugin catalog JSON
+  validate <plugin-dir>             Validate a plugin manifest.json folder
+  add <git-url|dir> [--enable] [--section <sec>] [--yes]
+                                    Install a plugin from git or a local folder
+  enable <id> [placement]           Enable a plugin (live IPC or offline shell.json)
+  disable <id>                      Disable a plugin
+  remove <id> [--yes]               Remove an installed user plugin
+  update [id]                       Update git-backed user plugins
+  reload                            Reload plugins in the running shell
+EOF
+}
+
+source_config_file() {
+    if [[ -s "$CONFIG_FILE" ]]; then
+        printf '%s\n' "$CONFIG_FILE"
+    elif [[ -s "$DEFAULTS_FILE" ]]; then
+        printf '%s\n' "$DEFAULTS_FILE"
+    else
+        printf '/dev/null\n'
+    fi
+}
+
+refresh_shell() {
+    if command -v novaarch-shell >/dev/null 2>&1; then
+        novaarch-shell ipc -q shell rescanPlugins || true
+        novaarch-shell ipc -q shell reloadConfig || true
+    fi
+}
+
+cmd_catalog() {
+    local -a paths=()
+    local manifest
+
+    if [[ -d "$OMARCHY_PATH/shell/plugins" ]]; then
+        while IFS= read -r manifest; do
+            paths+=("$manifest")
+        done < <(find "$OMARCHY_PATH/shell/plugins" -mindepth 2 -maxdepth 4 -type f \( -name manifest.json -o -name '*.manifest.json' \) 2>/dev/null | sort)
+    fi
+
+    if [[ -d "$PLUGINS_DIR" ]]; then
+        while IFS= read -r manifest; do
+            paths+=("$manifest")
+        done < <(find -L "$PLUGINS_DIR" -mindepth 2 -maxdepth 2 -type f -name manifest.json ! -path "$PLUGINS_DIR/.*/*" 2>/dev/null | sort)
+    fi
+
+    if (( ${#paths[@]} == 0 )); then
+        printf '[]\n'
+        return 0
+    fi
+
+    jq -n '
+      [ inputs
+        | . as $manifest
+        | input_filename as $manifestPath
+        | ($manifestPath | sub("/manifest.json$"; "") | sub("/[^/]+\\.manifest\\.json$"; "")) as $sourceDir
+        | {
+            id: ($manifest.id // ""),
+            name: ($manifest.name // $manifest.id // ""),
+            description: ($manifest.description // ""),
+            kinds: ($manifest.kinds // []),
+            firstParty: (($manifest.id // "") | startswith("omarchy.")),
+            manifestPath: $manifestPath,
+            sourceDir: $sourceDir,
+            entryPoints: ($manifest.entryPoints // {}),
+            barWidget: ($manifest.barWidget // null),
+            bar: ($manifest.bar // null)
+          }
+        | .barWidgetPath = (
+            if (.entryPoints.barWidget // null) != null
+            then (.sourceDir + "/" + .entryPoints.barWidget)
+            else null end)
+        | .barPath = (
+            if (.entryPoints.bar // null) != null
+            then (.sourceDir + "/" + .entryPoints.bar)
+            else null end)
+        | select(.id != "")
+      ]
+      | unique_by(.id)
+    ' "${paths[@]}"
+}
+
+cmd_validate() {
+    local plugin_dir="${1:-}"
+    [[ -n "$plugin_dir" && -d "$plugin_dir" ]] || fail "plugin folder not found: ${plugin_dir:-<none>}"
+
+    local manifest="${plugin_dir}/manifest.json"
+    [[ -f "$manifest" ]] || fail "missing manifest.json in $plugin_dir"
+    jq -e . "$manifest" >/dev/null 2>&1 || fail "manifest.json is not valid JSON: $manifest"
+    jq -e '.schemaVersion == 1' "$manifest" >/dev/null 2>&1 \
+        || fail "unsupported or missing schemaVersion (expected 1) in $manifest"
+
+    local field
+    for field in id name version kinds entryPoints; do
+        jq -e --arg f "$field" 'has($f)' "$manifest" >/dev/null 2>&1 \
+            || fail "manifest missing required field '$field'"
+    done
+
+    local id
+    id=$(jq -r '.id // ""' "$manifest")
+    [[ -n "$id" ]] || fail "manifest 'id' is empty"
+    [[ "$id" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || fail "invalid plugin id '$id'"
+    [[ "$id" != *".."* ]] || fail "invalid plugin id '$id'"
+    [[ "$id" != omarchy.* ]] || fail "plugin id '$id' uses the reserved omarchy.* namespace"
+
+    jq -e '(.kinds | type) == "array" and (.kinds | length) > 0' "$manifest" >/dev/null 2>&1 \
+        || fail "'kinds' must be a non-empty array"
+    jq -e '(.entryPoints | type) == "object"' "$manifest" >/dev/null 2>&1 \
+        || fail "'entryPoints' must be an object"
+
+    jq -e '
+      if ((.barWidget? | type) == "object" and (.barWidget | has("defaultSection"))) then
+        .barWidget.defaultSection as $section
+        | ($section | type) == "string"
+          and (["left", "centerBegin", "center", "centerEnd", "tray", "right"] | index($section)) != null
+      else
+        true
+      end
+    ' "$manifest" >/dev/null 2>&1 \
+        || fail "'barWidget.defaultSection' must be left, centerBegin, center, centerEnd, tray, or right"
+
+    local ep_json ep
+    while IFS= read -r ep_json; do
+        [[ -n "$ep_json" ]] || continue
+        ep=$(jq -r '.' <<<"$ep_json")
+        [[ -n "$ep" ]] || fail "entry point path is empty"
+        [[ "$ep" != *$'\n'* ]] || fail "entry point may not contain a newline"
+        [[ "$ep" != /* ]] || fail "entry point must be a relative path: '$ep'"
+        [[ "$ep" != *".."* ]] || fail "entry point may not contain '..': '$ep'"
+        [[ -f "$plugin_dir/$ep" ]] || fail "entry point file not found: '$ep'"
+    done < <(jq -c '.entryPoints | to_entries[] | .value' "$manifest")
+
+    local kind_ep kind ep_key
+    for kind_ep in \
+        "bar:bar" \
+        "bar-widget:barWidget" \
+        "menu:menu" \
+        "overlay:overlay" \
+        "panel:panel" \
+        "service:service"; do
+        kind="${kind_ep%%:*}"
+        ep_key="${kind_ep##*:}"
+        jq -e --arg kind "$kind" '(.kinds | index($kind)) != null' "$manifest" >/dev/null 2>&1 || continue
+        jq -e --arg ep "$ep_key" '.entryPoints | has($ep)' "$manifest" >/dev/null 2>&1 \
+            || fail "kind '$kind' requires an 'entryPoints.$ep_key' to load"
+    done
+
+    local link
+    link=$(find "$plugin_dir" -name .git -prune -o -type l -print -quit 2>/dev/null || true)
+    [[ -z "$link" ]] || fail "symlinks are not allowed inside a plugin folder: $link"
+}
+
+cmd_list() {
+    local as_json=0
+    while (( $# > 0 )); do
+        case "$1" in
+            --json) as_json=1 ;;
+            -h|--help)
+                printf 'Usage: novaarch-plugin list [--json]\n'
+                return 0
+                ;;
+            *) fail "unknown list option: $1" ;;
+        esac
+        shift
+    done
+
+    local plugins=""
+    if command -v novaarch-shell >/dev/null 2>&1; then
+        plugins=$(novaarch-shell ipc shell listPlugins 2>/dev/null || true)
+    fi
+
+    if [[ -z "$plugins" ]]; then
+        local cat_json cfg_file
+        cat_json=$(cmd_catalog)
+        cfg_file=$(source_config_file)
+        plugins=$(jq -n --argjson cat "$cat_json" --slurpfile cfg "$cfg_file" '
+          ($cfg[0] // {}) as $c
+          | (
+              (($c.bar.layout // {}) | to_entries | map(.value[]? | (if type == "object" then .id else . end)))
+              + (if ($c.bar.plugin // null) != null then [$c.bar.plugin] else [] end)
+              + ($c.plugins // [] | map(if type == "object" then .id else . end))
+            ) as $enabled
+          | $cat
+          | map(. + { enabled: ((.id as $id | $enabled | index($id)) != null) })
+        ')
+    fi
+
+    if (( as_json )); then
+        printf '%s\n' "$plugins"
+        return 0
+    fi
+
+    jq -r '
+      .[] |
+      [ .id,
+        (if .enabled then "enabled" else "disabled" end),
+        (if .firstParty then "first-party" else "third-party" end),
+        ((.kinds // []) | join(",")),
+        (.name // "")
+      ] | @tsv
+    ' <<<"$plugins" | awk -F '\t' '
+      BEGIN { printf "%-32s %-9s %-11s %-18s %s\n", "ID", "STATE", "SOURCE", "KINDS", "NAME" }
+      { printf "%-32s %-9s %-11s %-18s %s\n", $1, $2, $3, $4, $5 }
+    '
+}
+
+cmd_add() {
+    local source=""
+    local enable_after=0
+    local section=""
+    local assume_yes=0
+
+    while (( $# > 0 )); do
+        case "$1" in
+            --enable) enable_after=1; shift ;;
+            --yes|-y) assume_yes=1; shift ;;
+            --section)
+                section="${2:-}"
+                [[ -n "$section" ]] || fail "--section requires a section"
+                shift 2
+                ;;
+            -h|--help)
+                printf 'Usage: novaarch-plugin add <git-url|dir> [--enable] [--section <sec>] [--yes]\n'
+                return 0
+                ;;
+            -*) fail "unknown add option: $1" ;;
+            *)
+                [[ -z "$source" ]] || fail "unexpected extra argument: $1"
+                source="$1"
+                shift
+                ;;
+        esac
+    done
+
+    [[ -n "$source" ]] || fail "git URL or local plugin directory is required"
+
+    local tmpdir
+    tmpdir=$(mktemp -d)
+    local staged="${tmpdir}/plugin"
+    if [[ -d "$source" ]]; then
+        cp -r "$source" "$staged"
+    else
+        if ! GIT_TERMINAL_PROMPT=0 git clone --depth=1 "$source" "$staged"; then
+            rm -rf "$tmpdir"
+            return 1
+        fi
+    fi
+
+    if ! cmd_validate "$staged"; then
+        rm -rf "$tmpdir"
+        return 1
+    fi
+
+    local id
+    id=$(jq -r '.id' "$staged/manifest.json")
+    mkdir -p "$PLUGINS_DIR"
+    local dest="${PLUGINS_DIR}/${id}"
+
+    if [[ -e "$dest" ]]; then
+        if (( ! assume_yes )); then
+            rm -rf "$tmpdir"
+            fail "plugin '$id' already exists at $dest (pass --yes to replace)"
+        fi
+        rm -rf "$dest"
+    fi
+
+    mv "$staged" "$dest"
+    rm -rf "$tmpdir"
+    printf 'Installed plugin %s -> %s\n' "$id" "$dest"
+
+    if command -v novaarch-shell >/dev/null 2>&1; then
+        novaarch-shell ipc -q shell rescanPlugins || true
+    fi
+
+    if (( enable_after )); then
+        if [[ -n "$section" ]]; then
+            cmd_enable "$id" --section "$section"
+        else
+            cmd_enable "$id"
+        fi
+    fi
+}
+
+cmd_enable() {
+    local id="${1:-}"
+    [[ -n "$id" ]] || fail "plugin id is required"
+    shift
+
+    local section="" index="" before="" after=""
+    if (( $# > 0 )) && [[ "$1" != --* ]]; then
+        section="$1"
+        shift
+    fi
+    while (( $# > 0 )); do
+        case "$1" in
+            --section)
+                [[ -z "$section" ]] || fail "specify section positionally or with --section, not both"
+                section="${2:-}"
+                [[ -n "$section" ]] || fail "--section requires a section"
+                shift 2
+                ;;
+            --index)
+                index="${2:-}"
+                [[ -n "$index" ]] || fail "--index requires an index"
+                shift 2
+                ;;
+            --before)
+                before="${2:-}"
+                [[ -n "$before" ]] || fail "--before requires a widget id"
+                shift 2
+                ;;
+            --after)
+                after="${2:-}"
+                [[ -n "$after" ]] || fail "--after requires a widget id"
+                shift 2
+                ;;
+            *) fail "unknown placement option: $1" ;;
+        esac
+    done
+
+    [[ -z "$section" || "$section" =~ ^(left|centerBegin|center|centerEnd|tray|right)$ ]] \
+        || fail "section must be left, centerBegin, center, centerEnd, tray, or right"
+    [[ -z "$index" || "$index" =~ ^[0-9]+$ ]] \
+        || fail "index must be a non-negative integer"
+    [[ -z "$before" || -z "$after" ]] || fail "use only one of --before or --after"
+
+    local cat_json entry
+    cat_json=$(cmd_catalog)
+    entry=$(jq -c --arg id "$id" 'map(select(.id == $id))[0] // empty' <<<"$cat_json")
+    [[ -n "$entry" ]] || fail "plugin '$id' not found in catalog"
+
+    local placement
+    placement=$(jq -cn \
+        --arg section "$section" \
+        --arg index "$index" \
+        --arg before "$before" \
+        --arg after "$after" '
+        {}
+        + (if $section == "" then {} else {section: $section} end)
+        + (if $index == "" then {} else {index: ($index | tonumber)} end)
+        + (if $before == "" then {} else {before: $before} end)
+        + (if $after == "" then {} else {after: $after} end)
+    ')
+
+    if command -v novaarch-shell >/dev/null 2>&1; then
+        local result
+        result=$(novaarch-shell ipc shell enablePlugin "$id" "$placement" 2>/dev/null || true)
+        if [[ "$result" == "ok" ]]; then
+            printf 'Enabled %s\n' "$id"
+            return 0
+        fi
+    fi
+
+    # Offline shell.json update
+    local is_bar is_widget default_sec target_sec cfg_file tmp
+    is_bar=$(jq -r '(.kinds | index("bar")) != null' <<<"$entry")
+    is_widget=$(jq -r '(.kinds | index("bar-widget")) != null' <<<"$entry")
+    default_sec=$(jq -r '.barWidget.defaultSection // "right" | if . == "center" then "centerEnd" else . end' <<<"$entry")
+    target_sec="${section:-$default_sec}"
+    if [[ "$target_sec" == "tray" ]]; then
+        target_sec="right"
+    fi
+
+    mkdir -p "$(dirname "$CONFIG_FILE")"
+    cfg_file=$(source_config_file)
+    tmp=$(mktemp "${CONFIG_FILE}.XXXXXX")
+
+    if [[ "$is_bar" == "true" ]]; then
+        jq -S --arg id "$id" '.version = 1 | .bar = (.bar // {}) | .bar.plugin = $id | .plugins = (.plugins // [])' "$cfg_file" >"$tmp"
+    elif [[ "$is_widget" == "true" ]]; then
+        jq -S --arg id "$id" --arg sec "$target_sec" '
+          .version = 1
+          | .bar = (.bar // {})
+          | .bar.layout = (.bar.layout // {left:[],centerBegin:[],center:[],centerEnd:[],right:[]})
+          | .bar.layout[$sec] = (.bar.layout[$sec] // [])
+          | if ([.bar.layout[]?[]? | (if type == "object" then .id else . end)] | index($id)) == null
+            then .bar.layout[$sec] += [{id: $id}]
+            else . end
+          | .plugins = (.plugins // [])
+        ' "$cfg_file" >"$tmp"
+    else
+        jq -S --arg id "$id" '
+          .version = 1
+          | .plugins = (.plugins // [])
+          | if ([.plugins[]? | (if type == "object" then .id else . end)] | index($id)) == null
+            then .plugins += [$id]
+            else . end
+        ' "$cfg_file" >"$tmp"
+    fi
+
+    mv "$tmp" "$CONFIG_FILE"
+    refresh_shell
+    printf 'Enabled %s\n' "$id"
+}
+
+cmd_disable() {
+    local id="${1:-}"
+    [[ -n "$id" ]] || fail "plugin id is required"
+
+    if command -v novaarch-shell >/dev/null 2>&1; then
+        local result
+        result=$(novaarch-shell ipc shell setPluginEnabled "$id" false 2>/dev/null || true)
+        if [[ "$result" == "ok" ]]; then
+            printf 'Disabled %s\n' "$id"
+            return 0
+        fi
+    fi
+
+    mkdir -p "$(dirname "$CONFIG_FILE")"
+    local cfg_file tmp
+    cfg_file=$(source_config_file)
+    tmp=$(mktemp "${CONFIG_FILE}.XXXXXX")
+
+    jq -S --arg id "$id" '
+      .version = 1
+      | if (.bar.plugin // null) == $id then del(.bar.plugin) else . end
+      | if (.bar.layout | type) == "object" then
+          .bar.layout |= with_entries(.value = ((.value // []) | map(select((if type == "object" then .id else . end) != $id))))
+        else . end
+      | .plugins = ((.plugins // []) | map(select((if type == "object" then .id else . end) != $id)))
+    ' "$cfg_file" >"$tmp"
+
+    mv "$tmp" "$CONFIG_FILE"
+    refresh_shell
+    printf 'Disabled %s\n' "$id"
+}
+
+cmd_remove() {
+    local id=""
+    local assume_yes=0
+    while (( $# > 0 )); do
+        case "$1" in
+            --yes|-y) assume_yes=1; shift ;;
+            -h|--help)
+                printf 'Usage: novaarch-plugin remove <id> [--yes]\n'
+                return 0
+                ;;
+            -*) fail "unknown remove option: $1" ;;
+            *)
+                [[ -z "$id" ]] || fail "unexpected argument: $1"
+                id="$1"
+                shift
+                ;;
+        esac
+    done
+
+    [[ -n "$id" ]] || fail "plugin id is required"
+    [[ "$id" != omarchy.* ]] || fail "cannot remove built-in plugin '$id'"
+
+    local target="${PLUGINS_DIR}/${id}"
+    [[ -d "$target" ]] || fail "plugin '$id' is not installed in $PLUGINS_DIR"
+
+    if (( ! assume_yes )) && [[ -t 0 ]]; then
+        read -r -p "Remove plugin '$id' from $target? [y/N] " reply
+        [[ "$reply" =~ ^[Yy]$ ]] || return 0
+    elif (( ! assume_yes )); then
+        fail "refusing to remove without confirmation; pass --yes"
+    fi
+
+    cmd_disable "$id" >/dev/null 2>&1 || true
+    rm -rf "$target"
+    refresh_shell
+    printf 'Removed %s\n' "$id"
+}
+
+cmd_update() {
+    local target_id="${1:-}"
+    local -a dirs=()
+    if [[ -n "$target_id" ]]; then
+        dirs=("${PLUGINS_DIR}/${target_id}")
+    elif [[ -d "$PLUGINS_DIR" ]]; then
+        local d
+        for d in "$PLUGINS_DIR"/*; do
+            [[ -d "$d/.git" ]] && dirs+=("$d")
+        done
+    fi
+
+    if (( ${#dirs[@]} == 0 )); then
+        printf 'No git-backed plugins to update.\n'
+        return 0
+    fi
+
+    local dir name
+    for dir in "${dirs[@]}"; do
+        name="$(basename "$dir")"
+        [[ -d "$dir/.git" ]] || fail "plugin '$name' is not a git checkout"
+        printf 'Updating %s...\n' "$name"
+        git -C "$dir" pull --ff-only
+        cmd_validate "$dir"
+    done
+
+    if command -v novaarch-shell >/dev/null 2>&1; then
+        novaarch-shell ipc -q shell reloadPlugins || true
+    fi
+}
+
+main() {
+    local cmd="${1:-list}"
+    shift || true
+
+    case "$cmd" in
+        list)     cmd_list "$@" ;;
+        catalog)  cmd_catalog "$@" ;;
+        validate) cmd_validate "$@" ;;
+        add|install) cmd_add "$@" ;;
+        enable)   cmd_enable "$@" ;;
+        disable)  cmd_disable "$@" ;;
+        remove)   cmd_remove "$@" ;;
+        update)   cmd_update "$@" ;;
+        reload)
+            if command -v novaarch-shell >/dev/null 2>&1; then
+                novaarch-shell reload
+            fi
+            ;;
+        -h|--help) usage ;;
+        *)
+            printf 'novaarch-plugin: unknown command "%s"\n' "$cmd" >&2
+            usage >&2
+            exit 1
+            ;;
+    esac
+}
+
+if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
+    main "$@"
+fi

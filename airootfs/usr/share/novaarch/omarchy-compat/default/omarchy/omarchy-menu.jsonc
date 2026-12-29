@@ -1,0 +1,52 @@
+{
+  // Nova Arch menu definition (JSONC, valid JSON when // comments are stripped).
+  "apps": { "icon": "󰀻", "label": "Apps", "aliases": ["app", "applications", "launcher"], "provider": "apps" },
+  "appearance": { "icon": "󰏘", "label": "Appearance", "aliases": ["style", "theme"] },
+  "trigger": { "icon": "󱓞", "label": "Trigger" },
+  "setup": { "icon": "", "label": "Setup", "aliases": ["settings"] },
+  "packages": { "icon": "󰉉", "label": "Packages", "aliases": ["pkg", "install"] },
+  "system": { "icon": "", "label": "System", "aliases": ["power-menu"] },
+
+  "appearance.zero-day": { "icon": "󰏘", "label": "Theme: Zero Day", "action": "novaarch-theme zero-day" },
+  "appearance.tokyo-night": { "icon": "󰏘", "label": "Theme: Tokyo Night", "action": "novaarch-theme tokyo-night" },
+  "appearance.gruvbox": { "icon": "󰏘", "label": "Theme: Gruvbox", "action": "novaarch-theme gruvbox" },
+  "appearance.cyan-dark": { "icon": "󰏘", "label": "Theme: Cyan Dark", "action": "novaarch-theme cyan-dark" },
+  "appearance.nightlight": { "icon": "󰖔", "label": "Toggle Night Light", "action": "omarchy-toggle-nightlight" },
+  "appearance.wallpaper": { "icon": "󰸉", "label": "Wallpaper Picker (matugen)", "aliases": ["wallpaper"], "action": "novaarch-wallpaper pick" },
+  "appearance.wallpaper-random": { "icon": "󰒝", "label": "Random Wallpaper", "action": "novaarch-wallpaper random" },
+  "appearance.bar-top": { "icon": "󰘀", "label": "Bar Position: Top", "action": "novaarch-bar position top" },
+  "appearance.bar-bottom": { "icon": "󰘁", "label": "Bar Position: Bottom", "action": "novaarch-bar position bottom" },
+  "appearance.bar-bg": { "icon": "󰂵", "label": "Cycle Bar Background", "action": "novaarch-bar background cycle" },
+  "appearance.use-waybar": { "icon": "󰍹", "label": "Switch to Waybar Fallback", "action": "novaarch-shell use-waybar" },
+  "appearance.dock-enable": { "icon": "󰘔", "label": "Enable Auto-Hide Dock", "action": "novaarch-plugin enable omarchy.dock" },
+  "appearance.dock-disable": { "icon": "󰘕", "label": "Disable Auto-Hide Dock", "action": "novaarch-plugin disable omarchy.dock" },
+
+  "trigger.clipboard": { "icon": "󰅌", "label": "Clipboard History", "aliases": ["clipboard"], "action": "novaarch-shell ipc shell toggle omarchy.clipboard" },
+  "trigger.dashboard": { "icon": "󰕮", "label": "Dashboard & Control Center", "aliases": ["dashboard"], "action": "novaarch-shell ipc shell toggle novaarch.dashboard" },
+  "trigger.emojis": { "icon": "󰞅", "label": "Emoji Picker", "aliases": ["emoji", "emojis"], "action": "novaarch-shell ipc shell toggle omarchy.emojis" },
+  "trigger.dnd": { "icon": "󰂛", "label": "Toggle Do Not Disturb", "aliases": ["dnd"], "action": "novaarch-shell ipc notifications toggleDnd" },
+  "trigger.color": { "icon": "󰈊", "label": "Color Picker", "action": "sh -c 'pkill hyprpicker || hyprpicker -a'" },
+  "trigger.displays": { "icon": "󰍺", "label": "Display Switcher", "action": "novaarch-display-switch" },
+  "trigger.screenshot-region": { "icon": "󰩭", "label": "Screenshot Region", "action": "sh -c 'mkdir -p ~/Pictures/Screenshots && f=~/Pictures/Screenshots/shot-$(date +%Y%m%d-%H%M%S).png && grim -g \"$(slurp)\" \"$f\" && wl-copy < \"$f\" && notify-send -t 2000 Screenshot \"Region copied and saved\"'" },
+  "trigger.screenshot-full": { "icon": "󰹑", "label": "Screenshot Full", "action": "sh -c 'mkdir -p ~/Pictures/Screenshots && f=~/Pictures/Screenshots/shot-$(date +%Y%m%d-%H%M%S).png && grim \"$f\" && wl-copy < \"$f\" && notify-send -t 2000 Screenshot \"Saved to $f\"'" },
+  "trigger.record": { "icon": "󰑋", "label": "Toggle Screen Recording", "action": "sh -c 'pkill -INT wf-recorder && notify-send -t 2000 Recording \"Stopped\" || (mkdir -p ~/Videos && f=~/Videos/rec-$(date +%Y%m%d-%H%M%S).mp4 && notify-send -t 2000 Recording \"Started\" && wf-recorder -f \"$f\")'" },
+
+  "setup.network": { "icon": "󰖩", "label": "Network (nmtui)", "action": "omarchy-launch-tui nmtui" },
+  "setup.displays": { "icon": "󰍹", "label": "Displays (nwg-displays)", "action": "nwg-displays" },
+  "setup.audio": { "icon": "󰕾", "label": "Audio Mixer (pavucontrol)", "action": "pavucontrol" },
+  "setup.bluetooth": { "icon": "󰂯", "label": "Bluetooth (blueman)", "action": "blueman-manager" },
+  "setup.plugins": { "icon": "󰏗", "label": "Manage Widgets & Plugins", "action": "novaarch-shell ipc shell toggle novaarch.plugins" },
+  "setup.roles": { "icon": "󰒓", "label": "Manage Role Profiles", "action": "omarchy-launch-floating-terminal-with-presentation bash -c 'novaarch-role list; echo; read -rn1 -p \"Press any key...\"'" },
+  "setup.security": { "icon": "󰒃", "label": "Security Status", "action": "omarchy-launch-floating-terminal-with-presentation bash -c 'novaarch-security status; echo; read -rn1 -p \"Press any key...\"'" },
+
+  "packages.search": { "icon": "󰍉", "label": "Search & Install Packages", "action": "ghostty --class=com.novaarch.pkg -e novaarch-pkg" },
+  "packages.update": { "icon": "", "label": "Update Nova Arch", "aliases": ["update"], "action": "omarchy-launch-floating-terminal-with-presentation novaarch-update" },
+  "packages.snapshots": { "icon": "󰁯", "label": "List Snapshots", "action": "omarchy-launch-floating-terminal-with-presentation bash -c 'novaarch-snapshot list; echo; read -rn1 -p \"Press any key...\"'" },
+
+  "system.lock": { "icon": "", "label": "Lock", "action": "omarchy-system-lock" },
+  "system.suspend": { "icon": "󰒲", "label": "Suspend", "action": "systemctl suspend" },
+  "system.logout": { "icon": "󰍃", "label": "Logout", "action": "hyprctl dispatch exit" },
+  "system.reboot": { "icon": "󰜉", "label": "Reboot", "action": "systemctl reboot" },
+  "system.firmware": { "icon": "󰘚", "label": "Reboot to UEFI", "when": "[[ -d /sys/firmware/efi ]]", "action": "systemctl reboot --firmware-setup" },
+  "system.shutdown": { "icon": "󰐥", "label": "Shutdown", "action": "systemctl poweroff" }
+}

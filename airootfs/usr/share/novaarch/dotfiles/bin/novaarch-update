@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# On Nova Arch installs, delegate to the system updater (packages + system tools + roles + dotfiles).
+if [[ -x /usr/local/bin/novaarch-update ]]; then
+    exec /usr/local/bin/novaarch-update "$@"
+fi
+
+# Standalone dotfiles fallback for vanilla Arch installs.
+echo "==> Updating Arch & AUR packages..."
+if [[ "$EUID" -ne 0 ]] && command -v yay >/dev/null 2>&1; then
+    yay -Syu
+elif [[ "$EUID" -ne 0 ]] && command -v paru >/dev/null 2>&1; then
+    paru -Syu
+else
+    sudo pacman -Syu
+fi
+
+if [[ -d "$HOME/.dotfiles/.git" ]]; then
+    echo "==> Updating dotfiles..."
+    if [[ -n "$(git -C "$HOME/.dotfiles" status --porcelain)" ]]; then
+        stash_msg="novaarch-update auto-stash $(date -u +%Y%m%dT%H%M%SZ)"
+        git -C "$HOME/.dotfiles" stash push -u -m "$stash_msg" >/dev/null
+        printf 'Notice: stashed local changes in ~/.dotfiles (%s)\n' "$stash_msg"
+    fi
+    git -C "$HOME/.dotfiles" pull --ff-only
+    if [[ -x "$HOME/.dotfiles/install.sh" ]]; then
+        "$HOME/.dotfiles/install.sh" "$@"
+    fi
+fi
+
+echo "==> Done."

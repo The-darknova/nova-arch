@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Toggle a dedicated special workspace (discord or spotify), launching the app if not running.
+app="${1:-}"
+
+is_special_open() {
+    local target="special:$1"
+    local current
+    current=$(hyprctl -j monitors 2>/dev/null | jq -r '.[] | select(.focused == true) | .specialWorkspace.name')
+    [[ "$current" == "$target" ]]
+}
+
+toggle_special() {
+    local name="$1"
+    hyprctl eval "hl.dispatch(hl.dsp.workspace.toggle_special(\"$name\"))" >/dev/null 2>&1 || true
+}
+
+case "$app" in
+    discord)
+        pattern='^([dD]iscord|[vV]esktop|[wW]eb[cC]ord|[aA]rm[cC]ord|[lL]egcord|com\.discordapp\.Discord|dev\.vencord\.Vesktop)'
+        win_ws=$(hyprctl -j clients 2>/dev/null | jq -r --arg p "$pattern" '.[] | select(.class | test($p; "i")) | .workspace.name' | head -n 1)
+
+        if [[ -z "$win_ws" ]]; then
+            if command -v vesktop >/dev/null 2>&1; then
+                nohup vesktop >/dev/null 2>&1 &
+            elif command -v discord >/dev/null 2>&1; then
+                nohup discord >/dev/null 2>&1 &
+            fi
+            (
+                for _ in {1..30}; do
+                    sleep 0.2
+                    if hyprctl -j clients 2>/dev/null | jq -e --arg p "$pattern" '.[] | select(.class | test($p; "i"))' >/dev/null; then
+                        is_special_open "discord" || toggle_special "discord"
+                        break
+                    fi
+                done
+            ) &
+        elif [[ "$win_ws" != "special:discord" ]]; then
+            win_addr=$(hyprctl -j clients 2>/dev/null | jq -r --arg p "$pattern" '.[] | select(.class | test($p; "i")) | .address' | head -n 1)
+            [[ -n "$win_addr" ]] && hyprctl eval "hl.dispatch(hl.dsp.window.move({ workspace = \"special:discord\", window = \"address:$win_addr\" }))" >/dev/null 2>&1 || true
+            is_special_open "discord" || toggle_special "discord"
+        else
+            toggle_special "discord"
+        fi
+        ;;
+    spotify)
+        pattern='^(spotify|com\.spotify\.Client)'
+        win_ws=$(hyprctl -j clients 2>/dev/null | jq -r --arg p "$pattern" '.[] | select(.class | test($p; "i")) | .workspace.name' | head -n 1)
+
+        if [[ -z "$win_ws" ]]; then
+            if command -v spotify >/dev/null 2>&1; then
+                nohup spotify >/dev/null 2>&1 &
+            elif command -v spotify-launcher >/dev/null 2>&1; then
+                nohup spotify-launcher >/dev/null 2>&1 &
+            fi
+            (
+                for _ in {1..30}; do
+                    sleep 0.2
+                    if hyprctl -j clients 2>/dev/null | jq -e --arg p "$pattern" '.[] | select(.class | test($p; "i"))' >/dev/null; then
+                        is_special_open "spotify" || toggle_special "spotify"
+                        break
+                    fi
+                done
+            ) &
+        elif [[ "$win_ws" != "special:spotify" ]]; then
+            win_addr=$(hyprctl -j clients 2>/dev/null | jq -r --arg p "$pattern" '.[] | select(.class | test($p; "i")) | .address' | head -n 1)
+            [[ -n "$win_addr" ]] && hyprctl eval "hl.dispatch(hl.dsp.window.move({ workspace = \"special:spotify\", window = \"address:$win_addr\" }))" >/dev/null 2>&1 || true
+            is_special_open "spotify" || toggle_special "spotify"
+        else
+            toggle_special "spotify"
+        fi
+        ;;
+    *)
+        echo "Usage: $(basename "$0") {discord|spotify}" >&2
+        exit 1
+        ;;
+esac

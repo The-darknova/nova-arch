@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Power menu via wofi
+choice=$(printf "Lock\nSuspend\nLogout\nReboot\nShutdown\n" | wofi --dmenu --prompt "Power:" || true)
+
+case "$choice" in
+    Lock)     hyprlock ;;
+    Suspend)  systemctl suspend ;;
+    Logout)   hyprctl eval 'hl.dispatch(hl.dsp.exit())' ;;
+    Reboot)   systemctl reboot ;;
+    Shutdown) systemctl poweroff ;;
+    *)        exit 0 ;;
+esac

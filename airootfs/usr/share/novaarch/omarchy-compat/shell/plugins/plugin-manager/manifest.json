@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "id": "novaarch.plugins",
+  "name": "Plugin & Widget Manager",
+  "version": "1.0.0",
+  "author": "Nova Arch",
+  "description": "Visual manager to browse, install, enable, disable, and place Omarchy bar widgets and shell plugins",
+  "kinds": ["overlay"],
+  "keepLoaded": true,
+  "entryPoints": {
+    "overlay": "PluginManager.qml"
+  }
+}

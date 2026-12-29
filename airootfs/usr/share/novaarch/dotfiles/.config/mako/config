@@ -1,0 +1,17 @@
+font=BitstromWera Nerd Font 10
+background-color=#08080f
+text-color=#e2e6f5
+border-color=#9e6bff
+border-size=2
+border-radius=8
+padding=12
+margin=10
+default-timeout=5000
+layer=overlay
+anchor=top-right
+max-visible=5
+sort=-time
+
+[urgency=high]
+border-color=#c9183a
+default-timeout=0

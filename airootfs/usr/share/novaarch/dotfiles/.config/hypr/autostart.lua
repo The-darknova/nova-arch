@@ -1,0 +1,12 @@
+-- Autostart daemons
+hl.on("hyprland.start", function()
+    hl.exec_cmd("sh -c 'backend=\"${XDG_STATE_HOME:-$HOME/.local/state}/novaarch/bar-backend\"; if command -v novaarch-shell >/dev/null 2>&1 && [ \"$(cat \"$backend\" 2>/dev/null)\" != \"waybar\" ]; then exec novaarch-shell start; else exec waybar; fi'")
+    hl.exec_cmd("sh -c 'backend=\"${XDG_STATE_HOME:-$HOME/.local/state}/novaarch/bar-backend\"; if ! command -v novaarch-shell >/dev/null 2>&1 || [ \"$(cat \"$backend\" 2>/dev/null)\" = \"waybar\" ]; then cfg=\"${XDG_STATE_HOME:-$HOME/.local/state}/novaarch/current/mako.conf\"; [ -f \"$cfg\" ] && exec mako -c \"$cfg\" || exec mako; fi'")
+    hl.exec_cmd("hypridle")
+    hl.exec_cmd("sh -c 'backend=\"${XDG_STATE_HOME:-$HOME/.local/state}/novaarch/bar-backend\"; if ! command -v novaarch-shell >/dev/null 2>&1 || [ \"$(cat \"$backend\" 2>/dev/null)\" = \"waybar\" ]; then systemctl --user start hyprpolkitagent 2>/dev/null || /usr/lib/hyprpolkitagent/hyprpolkitagent; fi'")
+    hl.exec_cmd("nm-applet --indicator")
+    hl.exec_cmd("kanshi")
+    hl.exec_cmd("wl-paste --type text --watch cliphist store")
+    hl.exec_cmd("wl-paste --type image --watch cliphist store")
+    hl.exec_cmd("sh -c 'if command -v ghostty >/dev/null 2>&1; then exec ghostty -e novaarch-welcome --first-run; elif command -v kitty >/dev/null 2>&1; then exec kitty -e novaarch-welcome --first-run; fi'")
+end)

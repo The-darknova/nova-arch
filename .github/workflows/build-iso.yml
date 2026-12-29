@@ -41,10 +41,16 @@ jobs:
       - name: Run validation and unit tests
         run: REQUIRE_SHELLCHECK=1 ./tests/validate.sh
 
-      - name: Verify live ISO and role packages exist
+      - name: Verify live ISO, firmware, and role packages exist
         run: |
           mapfile -t pkgs < <(grep -Ev '^\s*(#|$)' packages.x86_64)
-          for pkg in "${pkgs[@]}" grub; do
+          for pkg in "${pkgs[@]}" grub \
+            quickshell qt6-svg qt6-multimedia qt6-5compat socat inotify-tools cava python libpulse wtype matugen awww \
+            linux-firmware-amd linux-firmware-amdgpu linux-firmware-atheros \
+            linux-firmware-broadcom linux-firmware-cirrus linux-firmware-intel \
+            linux-firmware-marvell linux-firmware-mediatek linux-firmware-nvidia \
+            linux-firmware-other linux-firmware-radeon linux-firmware-realtek \
+            linux-firmware-ti; do
             pacman -Si "$pkg" >/dev/null
           done
           bash -euo pipefail -c '
@@ -78,8 +84,25 @@ jobs:
           trap 'rm -f "$tmpimg"' EXIT
           bsdtar -xOf "$iso" arch/boot/x86_64/initramfs-linux.img >"$tmpimg"
           lsinitcpio "$tmpimg" | grep -qE '(^|/)hooks/archiso$'
-          for cmd in sgdisk pacstrap genfstab arch-chroot curl blkid lsblk partprobe udevadm gum nmtui tput mkfs.fat mkfs.ext4 mkfs.btrfs cryptsetup lspci loadkeys; do
+          for cmd in sgdisk pacstrap genfstab arch-chroot curl blkid lsblk partprobe udevadm gum nmtui tput mkfs.fat mkfs.ext4 mkfs.btrfs cryptsetup lspci loadkeys wipefs dmsetup pacman-key lsusb systemd-detect-virt; do
             test -x "/tmp/archiso-tmp/x86_64/airootfs/usr/bin/${cmd}" || { echo "Missing installer command in live ISO: ${cmd}" >&2; exit 1; }
+          done
+          test -f "/tmp/archiso-tmp/x86_64/airootfs/etc/systemd/system/etc-pacman.d-gnupg.mount"
+          test -f "/tmp/archiso-tmp/x86_64/airootfs/etc/systemd/system/pacman-init.service"
+          test -L "/tmp/archiso-tmp/x86_64/airootfs/etc/systemd/system/multi-user.target.wants/pacman-init.service"
+          test -f "/tmp/archiso-tmp/x86_64/airootfs/usr/share/novaarch/omarchy-compat/shell/shell.qml"
+          test -f "/tmp/archiso-tmp/x86_64/airootfs/usr/share/novaarch/omarchy-compat/shell/plugins/notifications/Service.qml"
+          test -f "/tmp/archiso-tmp/x86_64/airootfs/usr/share/novaarch/omarchy-compat/shell/plugins/menu/Menu.qml"
+          test -f "/tmp/archiso-tmp/x86_64/airootfs/usr/share/novaarch/omarchy-compat/shell/plugins/dashboard/Dashboard.qml"
+          test -f "/tmp/archiso-tmp/x86_64/airootfs/usr/share/novaarch/omarchy-compat/shell/plugins/image-picker/ImagePicker.qml"
+          test -f "/tmp/archiso-tmp/x86_64/airootfs/usr/share/novaarch/omarchy-compat/shell/plugins/lock/Service.qml"
+          test -f "/tmp/archiso-tmp/x86_64/airootfs/usr/share/novaarch/omarchy-compat/shell/plugins/polkit/PolkitAgent.qml"
+          test -f "/tmp/archiso-tmp/x86_64/airootfs/usr/share/novaarch/omarchy-compat/shell/plugins/dock/Dock.qml"
+          test -f "/tmp/archiso-tmp/x86_64/airootfs/usr/share/novaarch/omarchy-compat/shell/plugins/plugin-manager/PluginManager.qml"
+          test -x "/tmp/archiso-tmp/x86_64/airootfs/usr/share/novaarch/dotfiles/install.sh"
+          test -f "/tmp/archiso-tmp/x86_64/airootfs/usr/share/novaarch/dotfiles/.config/hypr/hyprland.lua"
+          for tool in novaarch-shell novaarch-plugin novaarch-bar novaarch-osd novaarch-wallpaper novaarch-omarchy-shim; do
+            test -x "/tmp/archiso-tmp/x86_64/airootfs/usr/local/bin/${tool}" || { echo "Missing tool in live ISO: ${tool}" >&2; exit 1; }
           done
           grep -qE '^Server = https://' /tmp/archiso-tmp/x86_64/airootfs/etc/pacman.d/mirrorlist
 

@@ -1,0 +1,57 @@
+# Nova Arch Ghostty configuration (Omarchy-aligned)
+font-family = "BitstromWera Nerd Font"
+font-style = Regular
+font-size = 9.5
+
+window-theme = ghostty
+window-padding-x = 14
+window-padding-y = 14
+confirm-close-surface = false
+resize-overlay = never
+gtk-toolbar-style = flat
+
+cursor-style = "block"
+cursor-style-blink = false
+shell-integration-features = no-cursor,ssh-env
+
+# Keybindings
+keybind = shift+insert=paste_from_clipboard
+keybind = control+insert=copy_to_clipboard
+keybind = shift+enter=csi:13;2u
+keybind = alt+shift+enter=csi:13;4u
+keybind = super+control+shift+alt+arrow_down=resize_split:down,100
+keybind = super+control+shift+alt+arrow_up=resize_split:up,100
+keybind = super+control+shift+alt+arrow_left=resize_split:left,100
+keybind = super+control+shift+alt+arrow_right=resize_split:right,100
+
+mouse-scroll-multiplier = 0.95
+scrollback-limit = 4294967295
+async-backend = epoll
+
+# Default Zero Day palette (overridden by active novaarch-theme)
+background = #08080f
+foreground = #e2e6f5
+cursor-color = #ffffff
+cursor-text = #08080f
+selection-background = #2e0d1d
+selection-foreground = #ffffff
+
+palette = 0=#08080f
+palette = 1=#c9183a
+palette = 2=#26e084
+palette = 3=#e0b85c
+palette = 4=#4075ff
+palette = 5=#a86bff
+palette = 6=#26d4eb
+palette = 7=#e2e6f5
+palette = 8=#5e5f80
+palette = 9=#eb3b5a
+palette = 10=#57f5a8
+palette = 11=#f5d680
+palette = 12=#709bff
+palette = 13=#c99cff
+palette = 14=#6be8fa
+palette = 15=#ffffff
+
+config-file = ?"~/.local/state/novaarch/current/ghostty-theme.conf"
+config-file = ?"~/.config/ghostty/local.conf"

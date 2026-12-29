@@ -83,7 +83,7 @@ partition_paths() {
     local disk="$1"
     local boot_mode="${2:-uefi}"
     local sep=""
-    if [[ "$disk" =~ (nvme|mmcblk|loop) ]]; then
+    if [[ "$disk" =~ [0-9]$ ]]; then
         sep="p"
     fi
     if [[ "$boot_mode" == "bios" ]]; then
@@ -122,6 +122,123 @@ detect_gpu_packages() {
     fi
 
     printf '%s\n%s\n' "${pkgs[*]}" "$has_nvidia"
+}
+
+detect_ucode_package() {
+    local cpu_info="${1:-}"
+    local virt_type="${2:-none}"
+    if [[ -n "$virt_type" && "$virt_type" != "none" ]]; then
+        printf '\n'
+        return 0
+    fi
+    if grep -q "GenuineIntel" <<<"$cpu_info"; then
+        printf 'intel-ucode\n'
+    elif grep -q "AuthenticAMD" <<<"$cpu_info"; then
+        printf 'amd-ucode\n'
+    else
+        printf '\n'
+    fi
+}
+
+detect_firmware_packages() {
+    local pci_info="${1:-}"
+    local usb_info="${2:-}"
+    local cpu_info="${3:-}"
+    local loaded_modules="${4:-}"
+    local virt_type="${5:-none}"
+    local is_vm=0
+    if [[ -n "$virt_type" && "$virt_type" != "none" ]]; then
+        is_vm=1
+    fi
+
+    local gpu_lines hw_all
+    gpu_lines=$(grep -iE 'vga|3d|display' <<<"$pci_info" || true)
+    hw_all="${pci_info}"$'\n'"${usb_info}"
+
+    local -a fw=()
+
+    if grep -qiE '\bnvidia\b' <<<"$pci_info" || grep -qE '^(nouveau|nvidia(_drm|_modeset|_uvm)?)$' <<<"$loaded_modules"; then
+        fw+=(linux-firmware-nvidia)
+    fi
+
+    if grep -qiE '\b(amd|ati|radeon)\b' <<<"$gpu_lines" || grep -qE '^amdgpu$' <<<"$loaded_modules"; then
+        fw+=(linux-firmware-amdgpu)
+    fi
+
+    if grep -qE '^radeon$' <<<"$loaded_modules"; then
+        fw+=(linux-firmware-radeon)
+    fi
+
+    if { (( is_vm == 0 )) && grep -q 'AuthenticAMD' <<<"$cpu_info"; } \
+        || grep -qiE '\b(amd|advanced micro devices)\b' <<<"$pci_info" \
+        || grep -qE '^(ccp|amd_pmc|amdxdna|snd_acp)' <<<"$loaded_modules"; then
+        fw+=(linux-firmware-amd)
+    fi
+
+    if grep -qiE '\bintel\b' <<<"$gpu_lines" \
+        || { grep -iE 'network controller' <<<"$pci_info" | grep -qiE '\bintel\b'; } \
+        || { grep -iE '\bintel\b' <<<"$pci_info" | grep -qiE 'quickassist|omni-path|e8[0-9]{2}|8255[0-9]|pro/100\b'; } \
+        || { (( is_vm == 0 )) && grep -iE '\bintel\b' <<<"$pci_info" | grep -qiE 'smart sound|cavs|multimedia audio|processing accelerators|ipu|npu'; } \
+        || grep -qiE '(8087:|intel corp)' <<<"$usb_info" \
+        || grep -qE '^(i915|xe|iwlwifi|btintel|ice|e100|snd_sof_pci_intel|intel_ipu|intel_vpu|qat_)' <<<"$loaded_modules"; then
+        fw+=(linux-firmware-intel)
+    fi
+
+    if grep -qiE '\b(atheros|qualcomm)\b' <<<"$hw_all" || grep -qE '^(ath[0-9]|ath1[0-2]k|qca|carl9170|wil6210)' <<<"$loaded_modules"; then
+        fw+=(linux-firmware-atheros)
+    fi
+
+    if grep -qiE '\b(broadcom|cypress)\b' <<<"$hw_all" || grep -qE '^(brcm|bnx2|tg3|btbcm)' <<<"$loaded_modules"; then
+        fw+=(linux-firmware-broadcom)
+    fi
+
+    if grep -qiE '\bcirrus\b' <<<"$pci_info" || grep -qE '^(snd_hda_codec_cs|cs35l|cs42l|snd_soc_cs)' <<<"$loaded_modules"; then
+        fw+=(linux-firmware-cirrus)
+    fi
+
+    if grep -qiE '\b(mediatek|ralink)\b' <<<"$hw_all" || grep -qE '^(mt76|mt79|rt2[0-9]{3}|btmtk)' <<<"$loaded_modules"; then
+        fw+=(linux-firmware-mediatek)
+    fi
+
+    if grep -qiE '\brealtek\b' <<<"$hw_all" || grep -qE '^(r8169|rtw88|rtw89|rtl8|btrtl)' <<<"$loaded_modules"; then
+        fw+=(linux-firmware-realtek)
+    fi
+
+    if grep -qiE 'texas instruments' <<<"$hw_all" || grep -qE '^(tas27|wl18|wl12)' <<<"$loaded_modules"; then
+        fw+=(linux-firmware-ti)
+    fi
+
+    if grep -qiE '\bmarvell\b' <<<"$hw_all" || grep -qE '^(mwifiex|mwl8k|btmrvl)' <<<"$loaded_modules"; then
+        fw+=(linux-firmware-marvell)
+    fi
+
+    if grep -qiE '\b(chelsio|myricom|adaptec|matrox|3com|moxa|atmel)\b|renesas.*usb' <<<"$hw_all" \
+        || grep -qE '^(cxgb|myri10ge|xhci_pci_renesas|cx23|slicoss)' <<<"$loaded_modules"; then
+        fw+=(linux-firmware-other)
+    fi
+
+    if [[ ${#fw[@]} -eq 0 ]]; then
+        printf '\n'
+        return 0
+    fi
+
+    local -a unique_fw=()
+    mapfile -t unique_fw < <(printf '%s\n' "${fw[@]}" | sort -u)
+    printf '%s\n' "${unique_fw[*]}"
+}
+
+needs_sof_firmware() {
+    local pci_info="${1:-}"
+    local loaded_modules="${2:-}"
+    local virt_type="${3:-none}"
+    if [[ -n "$virt_type" && "$virt_type" != "none" ]]; then
+        return 1
+    fi
+    if grep -qE '^snd_sof' <<<"$loaded_modules" \
+        || grep -qiE 'smart sound|cavs|multimedia audio|audio coprocessor|acp' <<<"$pci_info"; then
+        return 0
+    fi
+    return 1
 }
 
 load_config_file() {
@@ -404,6 +521,55 @@ cleanup() {
         if [[ -e /dev/mapper/cryptroot ]]; then
             cryptsetup close cryptroot 2>/dev/null || true
         fi
+    fi
+}
+
+wait_for_block_device() {
+    local dev="$1"
+    local timeout_secs="${2:-15}"
+    local max_iters=$(( timeout_secs * 4 ))
+    local i
+    for (( i = 0; i < max_iters; i++ )); do
+        if [[ -b "$dev" ]]; then
+            return 0
+        fi
+        if (( i % 4 == 0 )); then
+            udevadm settle --timeout=2 2>/dev/null || true
+        fi
+        sleep 0.25
+    done
+    return 1
+}
+
+ensure_pacman_keyring() {
+    if command -v systemctl >/dev/null 2>&1; then
+        local waited=0
+        while [[ "$(systemctl is-active pacman-init.service 2>/dev/null || true)" == "activating" ]]; do
+            if (( waited >= 90 )); then
+                break
+            fi
+            sleep 1
+            waited=$(( waited + 1 ))
+        done
+    fi
+
+    mkdir -p /etc/pacman.d/gnupg
+    if ! ( : > /etc/pacman.d/gnupg/.write_test ) 2>/dev/null; then
+        mount -t tmpfs -o mode=0755,noswap tmpfs /etc/pacman.d/gnupg
+    else
+        rm -f /etc/pacman.d/gnupg/.write_test
+    fi
+
+    if [[ ! -f /etc/pacman.d/gnupg/pubring.gpg || ! -f /etc/pacman.d/gnupg/trustdb.gpg ]]; then
+        log "Initializing live ISO pacman keyring"
+        pacman-key --init
+        pacman-key --populate archlinux
+    fi
+
+    pacman -Sy --noconfirm archlinux-keyring >/dev/null 2>&1 || true
+
+    if ! pacman-key --list-keys >/dev/null 2>&1; then
+        die "Pacman keyring is not initialized; run 'pacman-key --init && pacman-key --populate archlinux'."
     fi
 }
 
@@ -798,7 +964,7 @@ main() {
             snap_limit="5"
             de="hyprland"
             ssh_pubkey=""
-            dotfiles_repo="https://github.com/The-darknova/my-arch-dotfiles.git"
+            dotfiles_repo=""
             install_yay="yes"
             install_flea="no"
 
@@ -909,8 +1075,8 @@ main() {
                     validate_ssh_pubkey \
                     "Provide a valid SSH public key, github:<username>, or leave blank.") || continue
                 dotfiles_repo=$(ui_input_validated \
-                    "Git dotfiles repo URL (optional, blank to skip):" \
-                    "https://github.com/The-darknova/my-arch-dotfiles.git" \
+                    "Custom Git dotfiles repo URL (optional, blank uses bundled Nova Arch dotfiles):" \
+                    "" \
                     validate_dotfiles_url \
                     "Enter a valid https://, http://, or git@ URL, or leave blank.") || continue
                 if gum confirm --default=true \
@@ -935,6 +1101,12 @@ main() {
                 fi
             fi
 
+            local dotfiles_summary="none"
+            if [[ -n "$dotfiles_repo" ]]; then
+                dotfiles_summary="$dotfiles_repo"
+            elif [[ "$de" == "hyprland" ]]; then
+                dotfiles_summary="bundled (Nova Arch)"
+            fi
             # Final centered confirmation summary card
             clear 2>/dev/null || true
             ui_vpad 20
@@ -954,7 +1126,7 @@ main() {
                 "$(printf '%-12s %s' 'Timezone:' "$timezone")" \
                 "$(printf '%-12s %s' 'Keymap:' "$keymap")" \
                 "$(printf '%-12s %s' 'AUR (yay):' "$install_yay")" \
-                "$(printf '%-12s %s' 'Dotfiles:' "${dotfiles_repo:-none}")"
+                "$(printf '%-12s %s' 'Dotfiles:' "$dotfiles_summary")"
             printf '\n'
             gum style --foreground "$C_YELLOW" --bold --align center \
                 --width "$UI_BOX_W" --margin "0 $UI_PAD_L" \
@@ -975,18 +1147,24 @@ main() {
 
     log "Starting Nova Arch install on $disk (kernel=$kernel, fs=$fs, luks=$use_luks, de=$de, roles=${selected_roles[*]:-none})"
 
-    # Auto-detect CPU microcode
-    local ucode_pkg=""
-    if grep -q "GenuineIntel" /proc/cpuinfo; then
-        ucode_pkg="intel-ucode"
-    elif grep -q "AuthenticAMD" /proc/cpuinfo; then
-        ucode_pkg="amd-ucode"
+    # Auto-detect CPU microcode and hardware-specific firmware
+    local virt_type cpu_info pci_info usb_info loaded_modules ucode_pkg fw_pkgs_str
+    local -a fw_pkgs=()
+    virt_type=$(systemd-detect-virt 2>/dev/null || echo none)
+    cpu_info=$(cat /proc/cpuinfo 2>/dev/null || true)
+    pci_info=$(lspci 2>/dev/null || true)
+    usb_info=$(lsusb 2>/dev/null || true)
+    loaded_modules=$(awk '{print $1}' /proc/modules 2>/dev/null || true)
+    ucode_pkg=$(detect_ucode_package "$cpu_info" "$virt_type")
+    fw_pkgs_str=$(detect_firmware_packages "$pci_info" "$usb_info" "$cpu_info" "$loaded_modules" "$virt_type")
+    if [[ -n "$fw_pkgs_str" ]]; then
+        read -r -a fw_pkgs <<<"$fw_pkgs_str"
     fi
 
     # Auto-detect GPU vendors and driver packages
     local gpu_info gpu_vendors gpu_result gpu_pkgs_str has_nvidia
     local -a gpu_pkgs=()
-    gpu_info=$(lspci | grep -iE 'vga|3d' || true)
+    gpu_info=$(grep -iE 'vga|3d' <<<"$pci_info" || true)
     gpu_vendors=$(detect_gpu_vendors "$gpu_info")
     gpu_result=$(detect_gpu_packages "$kernel" "$gpu_info")
     gpu_pkgs_str=$(sed -n '1p' <<<"$gpu_result")
@@ -994,6 +1172,7 @@ main() {
     if [[ -n "$gpu_pkgs_str" ]]; then
         read -r -a gpu_pkgs <<<"$gpu_pkgs_str"
     fi
+    log "Detected hardware: virt=${virt_type}, ucode=${ucode_pkg:-none}, gpu=${gpu_vendors:-generic}, firmware=${fw_pkgs[*]:-none}"
 
     local part_boot part_root root_dev
     local -a parts=()
@@ -1003,16 +1182,20 @@ main() {
     log "Partitioning $disk (boot_mode=$boot_mode)"
     CLEANUP_ACTIVE=1
     umount -R /mnt 2>/dev/null || true
-    if [[ -e /dev/mapper/cryptroot ]]; then
-        cryptsetup close cryptroot 2>/dev/null || true
-    fi
-    local mp sw
+    local mp sw crypt_name
     while IFS= read -r mp; do
         [[ -n "$mp" ]] && umount -lf "$mp" 2>/dev/null || true
     done < <(lsblk -nrpo MOUNTPOINT "$disk" 2>/dev/null | sort -r)
     while IFS= read -r sw; do
         [[ -n "$sw" ]] && swapoff "$sw" 2>/dev/null || true
     done < <(lsblk -nrpo PATH,FSTYPE "$disk" 2>/dev/null | awk '$2 == "swap" {print $1}')
+    while IFS= read -r crypt_name; do
+        [[ -n "$crypt_name" ]] && cryptsetup close "$crypt_name" 2>/dev/null || true
+    done < <(lsblk -nrpo NAME,TYPE "$disk" 2>/dev/null | awk '$2 == "crypt" {print $1}')
+    if [[ -e /dev/mapper/cryptroot ]]; then
+        cryptsetup close cryptroot 2>/dev/null || true
+    fi
+    wipefs -af "$disk" 2>/dev/null || true
     sgdisk -Z "$disk"
     if [[ "$boot_mode" == "bios" ]]; then
         part_boot="${parts[1]}"
@@ -1020,16 +1203,24 @@ main() {
         sgdisk -n 1:0:+2M -t 1:ef02 -c 1:BIOSBOOT "$disk"
         sgdisk -n 2:0:+1G -t 2:8300 -c 2:BOOT "$disk"
         sgdisk -n 3:0:0   -t 3:8300 -c 3:ROOT "$disk"
-        partprobe "$disk" || partx -u "$disk" || true
-        udevadm settle
+        partprobe "$disk" 2>/dev/null || partx -u "$disk" 2>/dev/null || blockdev --rereadpt "$disk" 2>/dev/null || true
+        udevadm settle --timeout=15
+        wait_for_block_device "$part_boot" 15 || die "Boot partition device not found: $part_boot"
+        wait_for_block_device "$part_root" 15 || die "Root partition device not found: $part_root"
+        wipefs -af "$part_boot" 2>/dev/null || true
+        wipefs -af "$part_root" 2>/dev/null || true
         mkfs.ext4 -F -L BOOT "$part_boot"
     else
         part_boot="${parts[0]}"
         part_root="${parts[1]}"
         sgdisk -n 1:0:+1G -t 1:ef00 -c 1:EFI "$disk"
         sgdisk -n 2:0:0   -t 2:8300 -c 2:ROOT "$disk"
-        partprobe "$disk" || partx -u "$disk" || true
-        udevadm settle
+        partprobe "$disk" 2>/dev/null || partx -u "$disk" 2>/dev/null || blockdev --rereadpt "$disk" 2>/dev/null || true
+        udevadm settle --timeout=15
+        wait_for_block_device "$part_boot" 15 || die "Boot partition device not found: $part_boot"
+        wait_for_block_device "$part_root" 15 || die "Root partition device not found: $part_root"
+        wipefs -af "$part_boot" 2>/dev/null || true
+        wipefs -af "$part_root" 2>/dev/null || true
         mkfs.fat -F32 -n EFI "$part_boot"
     fi
 
@@ -1037,9 +1228,15 @@ main() {
     if [[ "$use_luks" == "yes" ]]; then
         echo "Encrypting $part_root with LUKS2..."
         log "Formatting LUKS2 on $part_root"
-        printf '%s' "$luks_pass" | cryptsetup luksFormat --type luks2 -q "$part_root" -
-        printf '%s' "$luks_pass" | cryptsetup open "$part_root" cryptroot -
+        modprobe dm_mod 2>/dev/null || true
+        modprobe dm_crypt 2>/dev/null || true
+        printf '%s' "$luks_pass" | cryptsetup luksFormat --type luks2 --batch-mode --key-file=- "$part_root"
+        udevadm settle --timeout=15
+        printf '%s' "$luks_pass" | cryptsetup open --type luks2 --key-file=- "$part_root" cryptroot
         unset luks_pass
+        udevadm settle --timeout=15
+        dmsetup mknodes cryptroot 2>/dev/null || true
+        wait_for_block_device /dev/mapper/cryptroot 15 || die "LUKS mapper device not found: /dev/mapper/cryptroot"
         root_dev="/dev/mapper/cryptroot"
     fi
 
@@ -1073,7 +1270,7 @@ main() {
     ui_phase 2 7 "Installing base and role packages..."
     log "Running pacstrap"
     local -a pkgs=(
-        base "$kernel" linux-firmware wireless-regdb kernel-modules-hook
+        base "$kernel" wireless-regdb kernel-modules-hook
         zram-generator networkmanager wpa_supplicant ca-certificates
         ufw pacman-contrib zsh sudo nano git curl
     )
@@ -1083,6 +1280,7 @@ main() {
         pkgs+=(grub e2fsprogs)
     fi
     [[ -n "$ucode_pkg" ]] && pkgs+=("$ucode_pkg")
+    [[ ${#fw_pkgs[@]} -gt 0 ]] && pkgs+=("${fw_pkgs[@]}")
     [[ ${#gpu_pkgs[@]} -gt 0 ]] && pkgs+=("${gpu_pkgs[@]}")
     [[ "$use_luks" == "yes" ]] && pkgs+=(cryptsetup)
     if [[ "$fs" == "btrfs" ]]; then
@@ -1093,13 +1291,14 @@ main() {
     if [[ "$de" == "hyprland" ]]; then
         pkgs+=(
             hyprland ghostty kitty wofi waybar
+            quickshell qt6-svg qt6-multimedia qt6-5compat socat inotify-tools cava python libpulse wtype matugen awww
             xdg-desktop-portal-hyprland xdg-desktop-portal-gtk
             hyprpolkitagent qt5-wayland qt6-wayland
             noto-fonts ttf-jetbrains-mono-nerd ttf-bitstream-vera-mono-nerd
             greetd greetd-tuigreet fprintd
             wl-clipboard cliphist hyprpicker mako hyprlock hypridle
             pipewire wireplumber pipewire-pulse pipewire-alsa
-            sof-firmware alsa-utils v4l-utils
+            alsa-utils v4l-utils
             brightnessctl playerctl libnotify zenity jq btop starship
             pavucontrol bluez bluez-utils blueman xdg-utils
             grim slurp wf-recorder fzf
@@ -1111,6 +1310,9 @@ main() {
             cups cups-filters avahi nss-mdns
             gtk3 libxt mailcap dbus-glib nss ffmpeg
         )
+        if needs_sof_firmware "$pci_info" "$loaded_modules" "$virt_type"; then
+            pkgs+=(sof-firmware)
+        fi
     fi
     if [[ ${#selected_roles[@]} -gt 0 ]]; then
         local -a role_pkgs=()
@@ -1122,12 +1324,15 @@ main() {
     if ! grep -qE '^\s*Server\s*=' /etc/pacman.d/mirrorlist 2>/dev/null; then
         mkdir -p /etc/pacman.d
         cat >/etc/pacman.d/mirrorlist <<'MIRRORS'
-Server = https://geo.mirror.pkgbuild.com/$repo/os/$arch
 Server = https://fastly.mirror.pkgbuild.com/$repo/os/$arch
+Server = https://geo.mirror.pkgbuild.com/$repo/os/$arch
 Server = https://mirror.rackspace.com/archlinux/$repo/os/$arch
 Server = https://mirrors.kernel.org/archlinux/$repo/os/$arch
 MIRRORS
     fi
+
+    # Ensure live ISO pacman keyring is writable, initialized, and populated
+    ensure_pacman_keyring
 
     # Deduplicate package list
     local -a unique_pkgs=()
@@ -1154,11 +1359,25 @@ MIRRORS
     fi
     mkdir -p /mnt/usr/local/bin
     local tool
-    for tool in novaarch-role novaarch-snapshot novaarch-security novaarch-update novaarch-hyprland-session; do
+    for tool in novaarch-role novaarch-snapshot novaarch-security novaarch-update novaarch-hyprland-session \
+        novaarch-shell novaarch-plugin novaarch-bar novaarch-osd novaarch-wallpaper novaarch-omarchy-shim; do
         if [[ -f "/usr/local/bin/${tool}" ]]; then
             install -m 755 "/usr/local/bin/${tool}" "/mnt/usr/local/bin/${tool}"
         fi
     done
+    if [[ -x /mnt/usr/local/bin/novaarch-omarchy-shim ]]; then
+        /mnt/usr/local/bin/novaarch-omarchy-shim --install-links /mnt/usr/local/bin
+    fi
+    if [[ -d /usr/share/novaarch/omarchy-compat ]]; then
+        mkdir -p /mnt/usr/share/novaarch
+        rm -rf /mnt/usr/share/novaarch/omarchy-compat
+        cp -a /usr/share/novaarch/omarchy-compat /mnt/usr/share/novaarch/omarchy-compat
+    fi
+    if [[ -d /usr/share/novaarch/dotfiles ]]; then
+        mkdir -p /mnt/usr/share/novaarch
+        rm -rf /mnt/usr/share/novaarch/dotfiles
+        cp -a /usr/share/novaarch/dotfiles /mnt/usr/share/novaarch/dotfiles
+    fi
 
     mkdir -p /mnt/var/lib/novaarch
     : >/mnt/var/lib/novaarch/system-manifest.sha256
@@ -1166,7 +1385,8 @@ MIRRORS
         printf '/etc/novaarch/roles.sh\t%s\n' "$(sha256sum /mnt/etc/novaarch/roles.sh | awk '{print $1}')" \
             >>/mnt/var/lib/novaarch/system-manifest.sha256
     fi
-    for tool in novaarch-role novaarch-snapshot novaarch-security novaarch-update novaarch-hyprland-session; do
+    for tool in novaarch-role novaarch-snapshot novaarch-security novaarch-update novaarch-hyprland-session \
+        novaarch-shell novaarch-plugin novaarch-bar novaarch-osd novaarch-wallpaper novaarch-omarchy-shim; do
         if [[ -f "/mnt/usr/local/bin/${tool}" ]]; then
             printf '/usr/local/bin/%s\t%s\n' "$tool" "$(sha256sum "/mnt/usr/local/bin/${tool}" | awk '{print $1}')" \
                 >>/mnt/var/lib/novaarch/system-manifest.sha256
@@ -1260,17 +1480,25 @@ NVD_BACKEND=direct
 NVENV
 fi
 
-ROOT_UUID=$(blkid -s UUID -o value "$PART_ROOT")
+if [[ "$USE_LUKS" == "yes" ]]; then
+    ROOT_UUID=$(cryptsetup luksUUID "$PART_ROOT" 2>/dev/null || blkid -p -s UUID -o value "$PART_ROOT")
+else
+    ROOT_UUID=$(blkid -p -s UUID -o value "$PART_ROOT")
+fi
+if [[ -z "$ROOT_UUID" ]]; then
+    printf 'Error: could not determine UUID for root partition %s\n' "$PART_ROOT" >&2
+    exit 1
+fi
 KERNEL_EXTRA_OPTS=""
 if [[ "$USE_LUKS" == "yes" ]]; then
     if grep -Eq '^HOOKS=.*\bsystemd\b' /etc/mkinitcpio.conf; then
         grep -Eq '^HOOKS=.*\bsd-encrypt\b' /etc/mkinitcpio.conf || \
-            sed -i 's/\bfilesystems\b/sd-encrypt filesystems/' /etc/mkinitcpio.conf
+            sed -i '/^HOOKS=/s/\bfilesystems\b/sd-encrypt filesystems/' /etc/mkinitcpio.conf
         KERNEL_EXTRA_OPTS="rd.luks.name=${ROOT_UUID}=cryptroot"
         BOOT_OPTS="${KERNEL_EXTRA_OPTS} root=/dev/mapper/cryptroot rw"
     else
         grep -Eq '^HOOKS=.*\bencrypt\b' /etc/mkinitcpio.conf || \
-            sed -i 's/\bfilesystems\b/encrypt filesystems/' /etc/mkinitcpio.conf
+            sed -i '/^HOOKS=/s/\bfilesystems\b/encrypt filesystems/' /etc/mkinitcpio.conf
         KERNEL_EXTRA_OPTS="cryptdevice=UUID=${ROOT_UUID}:cryptroot"
         BOOT_OPTS="${KERNEL_EXTRA_OPTS} root=/dev/mapper/cryptroot rw"
     fi
@@ -1374,9 +1602,23 @@ CHROOT_EOF
         fi
     fi
 
-    ui_phase 5 7 "Applying dotfiles repo (if provided)..."
+    ui_phase 5 7 "Applying desktop dotfiles..."
+    if [[ "$de" == "hyprland" && -x /mnt/usr/share/novaarch/dotfiles/install.sh ]]; then
+        log "Applying bundled Nova Arch dotfiles"
+        if ! arch-chroot /mnt runuser -u "$username" -- env \
+            HOME="/home/${username}" \
+            USER="$username" \
+            LOGNAME="$username" \
+            XDG_CONFIG_HOME="/home/${username}/.config" \
+            XDG_STATE_HOME="/home/${username}/.local/state" \
+            /usr/share/novaarch/dotfiles/install.sh; then
+            echo "Warning: bundled dotfiles setup failed; you can retry with /usr/share/novaarch/dotfiles/install.sh." >&2
+            log "Warning: bundled dotfiles setup failed"
+        fi
+    fi
+
     if [[ -n "$dotfiles_repo" ]]; then
-        log "Cloning dotfiles from $dotfiles_repo"
+        log "Cloning custom dotfiles override from $dotfiles_repo"
         # shellcheck disable=SC2016
         if ! arch-chroot /mnt runuser -u "$username" -- env \
             HOME="/home/${username}" \
@@ -1476,6 +1718,26 @@ GREETD
         else
             printf 'BROWSER=%s\n' "$default_browser_bin" >>/mnt/etc/environment
         fi
+        if grep -q '^OMARCHY_PATH=' /mnt/etc/environment 2>/dev/null; then
+            sed -i 's|^OMARCHY_PATH=.*|OMARCHY_PATH=/usr/share/novaarch/omarchy-compat|' /mnt/etc/environment
+        else
+            printf 'OMARCHY_PATH=/usr/share/novaarch/omarchy-compat\n' >>/mnt/etc/environment
+        fi
+
+        mkdir -p "/mnt/home/${username}/.config/omarchy/plugins" "/mnt/home/${username}/.local/state/omarchy/current/theme" "/mnt/home/${username}/Pictures/Wallpapers"
+        if [[ ! -f "/mnt/home/${username}/.local/state/omarchy/current/theme/colors.toml" && -f /mnt/usr/share/novaarch/omarchy-compat/default/theme/colors.toml ]]; then
+            cp /mnt/usr/share/novaarch/omarchy-compat/default/theme/colors.toml "/mnt/home/${username}/.local/state/omarchy/current/theme/colors.toml"
+        fi
+        if [[ ! -f "/mnt/home/${username}/.local/state/omarchy/current/theme/shell.toml" && -f /mnt/usr/share/novaarch/omarchy-compat/default/theme/shell.toml ]]; then
+            cp /mnt/usr/share/novaarch/omarchy-compat/default/theme/shell.toml "/mnt/home/${username}/.local/state/omarchy/current/theme/shell.toml"
+        fi
+        arch-chroot /mnt chown -R "${username}:${username}" "/home/${username}/.local/state/omarchy"
+
+        for pam_f in omarchy-lock-password omarchy-lock-fingerprint; do
+            if [[ -f "/mnt/usr/share/novaarch/omarchy-compat/default/pam/${pam_f}" && ! -f "/mnt/etc/pam.d/${pam_f}" ]]; then
+                install -m 644 "/mnt/usr/share/novaarch/omarchy-compat/default/pam/${pam_f}" "/mnt/etc/pam.d/${pam_f}"
+            fi
+        done
 
         mkdir -p "/mnt/home/${username}/.config"
         cat >"/mnt/home/${username}/.config/mimeapps.list" <<MIME
@@ -1539,7 +1801,7 @@ MIME
     CLEANUP_ACTIVE=0
     log "Installation completed successfully"
 
-    local done_msg="Installation complete!\n\nPost-install tools:\n  novaarch-update\n  novaarch-role list\n  novaarch-snapshot list\n  novaarch-security status"
+    local done_msg="Installation complete!\n\nPost-install tools:\n  novaarch-update\n  novaarch-role list\n  novaarch-snapshot list\n  novaarch-security status\n  novaarch-plugin list\n  novaarch-bar position"
     if [[ "$de" == "hyprland" ]]; then
         done_msg+="\n\nRun 'fprintd-enroll' to register your fingerprint."
     fi

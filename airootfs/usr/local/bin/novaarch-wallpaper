@@ -1,0 +1,170 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Wallpaper manager for Nova Arch.
+# Works with Quickshell's image-picker carousel + background service,
+# optional awww fallback, and live matugen theme palette regeneration.
+
+STATE_HOME="${XDG_STATE_HOME:-$HOME/.local/state}"
+CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
+BG_LINK="${STATE_HOME}/omarchy/current/background"
+
+collect_dirs() {
+    local -a dirs=()
+    local d
+    for d in \
+        "${NOVAARCH_WALLPAPER_DIR:-}" \
+        "$HOME/Pictures/Wallpapers" \
+        "$CONFIG_HOME/novaarch/wallpapers" \
+        "$STATE_HOME/omarchy/current/theme/backgrounds"; do
+        if [[ -n "$d" && -d "$d" ]]; then
+            dirs+=("$d")
+        fi
+    done
+    printf '%s\n' "${dirs[@]}"
+}
+
+cmd_current() {
+    if [[ -L "$BG_LINK" || -f "$BG_LINK" ]]; then
+        readlink -f "$BG_LINK" 2>/dev/null || printf '%s\n' "$BG_LINK"
+    fi
+}
+
+cmd_set() {
+    local img=""
+    local apply_theme=1
+
+    while (( $# > 0 )); do
+        case "$1" in
+            --no-theme) apply_theme=0; shift ;;
+            -h|--help)
+                printf 'Usage: novaarch-wallpaper set <image> [--no-theme]\n'
+                return 0
+                ;;
+            *)
+                [[ -z "$img" ]] || { printf 'novaarch-wallpaper: unexpected arg "%s"\n' "$1" >&2; return 1; }
+                img="$1"
+                shift
+                ;;
+        esac
+    done
+
+    [[ -n "$img" && -f "$img" ]] || { printf 'novaarch-wallpaper: image not found: %s\n' "${img:-<none>}" >&2; return 1; }
+
+    local real
+    real=$(readlink -f "$img")
+    mkdir -p "$(dirname "$BG_LINK")"
+    ln -sfn "$real" "$BG_LINK"
+
+    if command -v novaarch-shell >/dev/null 2>&1; then
+        novaarch-shell ipc -q background reload || true
+    fi
+
+    if command -v awww >/dev/null 2>&1 && pgrep -x awww-daemon >/dev/null 2>&1; then
+        awww img "$real" --transition-type fade --transition-duration 0.6 >/dev/null 2>&1 || true
+    fi
+
+    if (( apply_theme )) && command -v novaarch-theme >/dev/null 2>&1; then
+        novaarch-theme --from-wallpaper "$real" || true
+    fi
+
+    printf 'Wallpaper set: %s\n' "$real"
+}
+
+cmd_random() {
+    local -a pass_args=()
+    if [[ "${1:-}" == "--no-theme" ]]; then
+        pass_args+=(--no-theme)
+    fi
+    local -a dirs=()
+    mapfile -t dirs < <(collect_dirs)
+    if (( ${#dirs[@]} == 0 )); then
+        printf 'novaarch-wallpaper: no wallpaper directories found (put images in ~/Pictures/Wallpapers)\n' >&2
+        return 1
+    fi
+    local pick
+    pick=$(find "${dirs[@]}" -maxdepth 3 -type f \( -iname '*.png' -o -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.webp' \) 2>/dev/null | shuf -n 1 || true)
+    [[ -n "$pick" ]] || { printf 'novaarch-wallpaper: no images found in wallpaper directories\n' >&2; return 1; }
+    cmd_set "$pick" "${pass_args[@]}"
+}
+
+cmd_pick() {
+    local -a pass_args=()
+    if [[ "${1:-}" == "--no-theme" ]]; then
+        pass_args+=(--no-theme)
+    fi
+    local -a dirs=()
+    mapfile -t dirs < <(collect_dirs)
+    if (( ${#dirs[@]} == 0 )); then
+        printf 'novaarch-wallpaper: no wallpaper directories found (put images in ~/Pictures/Wallpapers)\n' >&2
+        return 1
+    fi
+
+    local current=""
+    current=$(cmd_current || true)
+
+    if command -v novaarch-shell >/dev/null 2>&1 && novaarch-shell ipc shell ping >/dev/null 2>&1; then
+        local dirs_colon tmp sel done_file
+        local IFS=':'
+        dirs_colon="${dirs[*]}"
+        unset IFS
+        tmp=$(mktemp -d)
+        sel="${tmp}/selection"
+        done_file="${tmp}/done"
+
+        if novaarch-shell ipc image-selector open "$dirs_colon" "" "$current" "$sel" "$done_file" "true" "true" >/dev/null 2>&1; then
+            local waited=0
+            while [[ ! -f "$done_file" && $waited -lt 1200 ]]; do
+                sleep 0.1
+                waited=$(( waited + 1 ))
+            done
+            if [[ -s "$sel" ]]; then
+                local chosen
+                chosen=$(cat "$sel")
+                rm -rf "$tmp"
+                if [[ -f "$chosen" ]]; then
+                    cmd_set "$chosen" "${pass_args[@]}"
+                    return 0
+                fi
+            fi
+            rm -rf "$tmp"
+            return 0
+        fi
+        rm -rf "$tmp"
+    fi
+
+    # Fallback: wofi or fzf
+    local list chosen=""
+    list=$(find "${dirs[@]}" -maxdepth 3 -type f \( -iname '*.png' -o -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.webp' \) 2>/dev/null | sort || true)
+    [[ -n "$list" ]] || { printf 'novaarch-wallpaper: no images found\n' >&2; return 1; }
+    if command -v wofi >/dev/null 2>&1 && [[ -n "${WAYLAND_DISPLAY:-}" ]]; then
+        chosen=$(printf '%s\n' "$list" | wofi --dmenu --prompt "Wallpaper:" || true)
+    elif command -v fzf >/dev/null 2>&1; then
+        chosen=$(printf '%s\n' "$list" | fzf --prompt="Wallpaper: " || true)
+    fi
+    if [[ -n "$chosen" && -f "$chosen" ]]; then
+        cmd_set "$chosen" "${pass_args[@]}"
+    fi
+}
+
+main() {
+    local cmd="${1:-current}"
+    shift || true
+    case "$cmd" in
+        set)     cmd_set "$@" ;;
+        pick)    cmd_pick "$@" ;;
+        random)  cmd_random "$@" ;;
+        current) cmd_current "$@" ;;
+        -h|--help)
+            printf 'Usage: novaarch-wallpaper <pick|random|set <image>|current> [--no-theme]\n'
+            ;;
+        *)
+            printf 'novaarch-wallpaper: unknown command "%s"\n' "$cmd" >&2
+            exit 1
+            ;;
+    esac
+}
+
+if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
+    main "$@"
+fi

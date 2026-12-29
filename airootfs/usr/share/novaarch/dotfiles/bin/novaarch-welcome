@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+MARKER="$HOME/.config/novaarch/.welcomed"
+
+if [[ "${1:-}" == "--first-run" && -f "$MARKER" ]]; then
+    exit 0
+fi
+
+clear
+cat <<'EOF'
+========================================
+   Welcome to Nova Arch (Omarchy-lite)
+========================================
+
+Quick Keybinds:
+  SUPER + Enter       Terminal (Ghostty)
+  SUPER + Space       App launcher (wofi)
+  SUPER + W / Q       Smart close window (protected apps prompt)
+  SUPER + V           Clipboard history (cliphist + wofi)
+  SUPER + D / M / S   Scratchpads (Discord / Spotify / General)
+  SUPER + L           Toggle scrolling / dwindle layout
+  SUPER + T           Toggle floating window
+  SUPER + P           Display switcher
+  SUPER + SHIFT + P   Package manager (novaarch-pkg)
+  SUPER + SHIFT + T   System monitor (btop)
+  SUPER + E           File manager (Flea GUI)
+  SUPER + SHIFT + E   File manager (Flea TUI)
+  SUPER + CTRL + T    Theme switcher (novaarch-theme)
+  SUPER + CTRL + L    Lock screen (hyprlock)
+  SUPER + Escape      Power menu
+  ALT + Space         Switch keyboard layout (US / FR)
+
+EOF
+
+if [[ ! -f "$MARKER" ]]; then
+    mkdir -p "$(dirname "$MARKER")"
+    read -rp "Set Flea as default file manager & picker now? [Y/n] " ans
+    if [[ "${ans:-Y}" =~ ^[Yy]$ ]] && command -v flea >/dev/null 2>&1; then
+        flea --default || true
+    fi
+
+    read -rp "Enroll your fingerprint now? [y/N] " fp
+    if [[ "${fp:-N}" =~ ^[Yy]$ ]] && command -v fprintd-enroll >/dev/null 2>&1; then
+        fprintd-enroll || true
+    fi
+
+    touch "$MARKER"
+fi
+
+echo
+read -rp "Press Enter to close..." _

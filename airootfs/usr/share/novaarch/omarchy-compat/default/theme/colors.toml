@@ -1,0 +1,38 @@
+# Zero Day (Nova Arch default theme)
+mode = "dark"
+
+accent = "#9e6bff"
+selection = "#2e0d1d"
+muted = "#5e5f80"
+
+splash_accent = "#c9183a"
+splash_foreground = "#e2e6f5"
+
+background = "#08080f"
+dark_background = "#05050a"
+darker_background = "#020205"
+lighter_background = "#14101f"
+
+foreground = "#e2e6f5"
+dark_foreground = "#8b8fa8"
+light_foreground = "#edf0fa"
+bright_foreground = "#ffffff"
+
+hyprland_active_border = "rgba(8f0924ee) rgba(9e6bffee) rgba(2b5ce6ee) rgba(26e084ee) 45deg"
+hyprland_inactive_border = "rgba(4a0a1aaa)"
+
+red = "#c9183a"
+yellow = "#e0b85c"
+orange = "#de5942"
+green = "#26e084"
+cyan = "#26d4eb"
+blue = "#4075ff"
+magenta = "#a86bff"
+brown = "#99534d"
+
+bright_red = "#eb3b5a"
+bright_yellow = "#f5d680"
+bright_green = "#57f5a8"
+bright_cyan = "#6be8fa"
+bright_blue = "#709bff"
+bright_magenta = "#c99cff"

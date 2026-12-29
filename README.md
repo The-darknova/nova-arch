@@ -24,10 +24,15 @@ A lean, Anarchy-style custom Arch Linux live, rescue, and installer ISO built wi
 | `virt-lab` | `off` | `qemu-full`, `libvirt`, `virt-manager`, `dnsmasq`, `edk2-ovmf`, `swtpm` |
 
 ## Post-Install Management CLIs
-- `novaarch-update` - conflict-free updater for Arch/AUR packages (`yay`/`paru`/`pacman`), system `novaarch-*` tools, role profiles, and `~/.dotfiles` (preserves user-edited files and saves upstream versions as `.novaarch-new`)
+- `novaarch-update` - conflict-free updater for Arch/AUR packages (`yay`/`paru`/`pacman`), system `novaarch-*` tools, role profiles, bundled dotfiles (`/usr/share/novaarch/dotfiles`), and optional `~/.dotfiles` overrides (preserves user-edited files and saves upstream versions as `.novaarch-new`)
 - `novaarch-role list | show <role> | install <roles...> | sync` - manage role profiles and `/etc/novaarch/profiles.conf`
 - `novaarch-snapshot list | create <desc> | rollback <id> [--device <dev>] [--yes]` - manage Snapper snapshots and atomic Btrfs `@` rollbacks (works on live system or from rescue ISO)
 - `novaarch-security status | enroll-tpm2 <dev> | setup-secureboot | init-usbguard` - inspect and configure LUKS2/TPM2, Secure Boot (`sbctl`), AppArmor, UFW, sysctl, and USBGuard
+- `novaarch-shell start | stop | restart | status | dock <on|off> | use-quickshell | use-waybar` - manage the default Quickshell bar, optional auto-hide dock, or Waybar fallback
+- `novaarch-plugin list | catalog | validate <dir> | add <url|dir> [--enable] | enable <id> | disable <id> | remove <id> | update` - install and manage Omarchy widget plugins under `~/.config/omarchy/plugins/`
+- `novaarch-bar use <id> | reset | position | background | put | move | set | get` - configure `~/.config/omarchy/shell.json` bar layout and widget options
+- `novaarch-osd volume | mic | brightness | media <action> | text <icon> <msg>` - trigger Quickshell floating OSD pills (`omarchy.osd`) with `notify-send` fallback
+- `novaarch-wallpaper pick | random | set <image> | current` - wallpaper carousel (`image-picker`) + live `matugen` palette sync across Quickshell, Hyprland, and terminals
 
 ## Structure
 - `profiledef.sh` - ISO metadata, compression, and file permissions

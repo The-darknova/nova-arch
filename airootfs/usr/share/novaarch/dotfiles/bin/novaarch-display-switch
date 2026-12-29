@@ -1,0 +1,105 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Standalone display switcher for Hyprland 0.57+ (no Omarchy dependencies)
+get_internal() {
+    hyprctl monitors all -j 2>/dev/null | jq -r '.[] | select(.name | test("^(eDP|LVDS|DSI)-")) | .name' | head -n 1
+}
+
+get_external() {
+    hyprctl monitors all -j 2>/dev/null | jq -r '.[] | select(.name | test("^(eDP|LVDS|DSI)-") | not) | .name' | head -n 1
+}
+
+notify() {
+    command -v notify-send >/dev/null 2>&1 && notify-send -t 2000 "Display" "$1" || true
+}
+
+extend_mode() {
+    local int ext
+    int="$(get_internal)"
+    ext="$(get_external)"
+    [[ -n "$int" ]] && hyprctl eval "hl.monitor({ output = \"$int\", mode = \"preferred\", position = \"auto\", scale = 1.25, disabled = false })" >/dev/null 2>&1 || true
+    [[ -n "$ext" ]] && hyprctl eval "hl.monitor({ output = \"$ext\", mode = \"preferred\", position = \"auto\", scale = 1, disabled = false })" >/dev/null 2>&1 || true
+    notify "Extended displays"
+}
+
+external_only() {
+    local int ext
+    int="$(get_internal)"
+    ext="$(get_external)"
+    if [[ -z "$ext" ]]; then
+        notify "No external display connected"
+        exit 1
+    fi
+    hyprctl eval "hl.monitor({ output = \"$ext\", mode = \"preferred\", position = \"0x0\", scale = 1, disabled = false })" >/dev/null 2>&1 || true
+    [[ -n "$int" ]] && hyprctl eval "hl.monitor({ output = \"$int\", disabled = true })" >/dev/null 2>&1 || true
+    notify "External display only ($ext)"
+}
+
+laptop_only() {
+    local int ext
+    int="$(get_internal)"
+    ext="$(get_external)"
+    [[ -n "$int" ]] && hyprctl eval "hl.monitor({ output = \"$int\", mode = \"preferred\", position = \"0x0\", scale = 1.25, disabled = false })" >/dev/null 2>&1 || true
+    [[ -n "$ext" ]] && hyprctl eval "hl.monitor({ output = \"$ext\", disabled = true })" >/dev/null 2>&1 || true
+    notify "Laptop display only"
+}
+
+mirror_mode() {
+    local int ext
+    int="$(get_internal)"
+    ext="$(get_external)"
+    if [[ -z "$int" || -z "$ext" ]]; then
+        notify "Need both internal and external displays to mirror"
+        exit 1
+    fi
+    hyprctl eval "hl.monitor({ output = \"$int\", mode = \"preferred\", position = \"0x0\", scale = 1, disabled = false })" >/dev/null 2>&1 || true
+    hyprctl eval "hl.monitor({ output = \"$ext\", mode = \"preferred\", position = \"auto\", scale = 1, mirror = \"$int\", disabled = false })" >/dev/null 2>&1 || true
+    notify "Mirroring $int -> $ext"
+}
+
+fix_mode() {
+    local ext
+    ext="$(get_external)"
+    busctl call org.freedesktop.login1 /org/freedesktop/login1/seat/seat0 org.freedesktop.login1.Seat SwitchTo "u" 3 >/dev/null 2>&1 || true
+    sleep 0.1
+    busctl call org.freedesktop.login1 /org/freedesktop/login1/seat/seat0 org.freedesktop.login1.Seat SwitchTo "u" 1 >/dev/null 2>&1 || true
+    sleep 0.3
+    [[ -n "$ext" ]] && hyprctl eval "hl.monitor({ output = \"$ext\", mode = \"preferred\", position = \"auto\", scale = 1, disabled = false })" >/dev/null 2>&1 || true
+    hyprctl reload >/dev/null 2>&1 || true
+    notify "Display output reset"
+}
+
+show_menu() {
+    local menu="Extend Displays\nExternal Display Only\nLaptop Display Only\nMirror Displays\nFix / Reset Signal\nArrange Displays (nwg-displays)"
+    local choice=""
+    if command -v wofi >/dev/null 2>&1 && [[ -n "${WAYLAND_DISPLAY:-}" ]]; then
+        choice=$(printf "%b\n" "$menu" | wofi --dmenu --prompt "Display:" || true)
+    elif command -v fzf >/dev/null 2>&1; then
+        choice=$(printf "%b\n" "$menu" | fzf --prompt="Display: " || true)
+    fi
+
+    case "$choice" in
+        "Extend Displays") extend_mode ;;
+        "External Display Only") external_only ;;
+        "Laptop Display Only") laptop_only ;;
+        "Mirror Displays") mirror_mode ;;
+        "Fix / Reset Signal") fix_mode ;;
+        "Arrange Displays (nwg-displays)") command -v nwg-displays >/dev/null 2>&1 && exec nwg-displays || notify "nwg-displays not installed" ;;
+        *) exit 0 ;;
+    esac
+}
+
+case "${1:-menu}" in
+    extend) extend_mode ;;
+    external) external_only ;;
+    laptop) laptop_only ;;
+    mirror) mirror_mode ;;
+    fix|recover) fix_mode ;;
+    arrange) exec nwg-displays ;;
+    menu|--menu) show_menu ;;
+    *)
+        echo "Usage: $(basename "$0") {menu|extend|external|laptop|mirror|fix|arrange}" >&2
+        exit 1
+        ;;
+esac

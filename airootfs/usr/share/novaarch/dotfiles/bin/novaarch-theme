@@ -1,0 +1,450 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Runtime theme switcher for Hyprland, Waybar, Wofi, Ghostty, Kitty, Mako, and Hyprlock.
+# Writes generated state files into $XDG_STATE_HOME/novaarch/current so the dotfiles repo stays clean.
+
+STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/novaarch/current"
+THEMES="zero-day\ntokyo-night\ngruvbox\ncyan-dark\nwallpaper"
+NO_RELOAD=0
+CHOICE=""
+WALLPAPER_IMG=""
+
+case "${1:-}" in
+    --init)
+        NO_RELOAD=1
+        if [[ -f "$STATE_DIR/theme-name" ]]; then
+            exit 0
+        fi
+        CHOICE="zero-day"
+        ;;
+    --no-reload)
+        NO_RELOAD=1
+        CHOICE="${2:-zero-day}"
+        ;;
+    --from-wallpaper)
+        WALLPAPER_IMG="${2:-}"
+        [[ -n "$WALLPAPER_IMG" && -f "$WALLPAPER_IMG" ]] || { echo "Wallpaper not found: ${WALLPAPER_IMG:-<none>}" >&2; exit 1; }
+        CHOICE="wallpaper"
+        ;;
+    wallpaper)
+        if command -v novaarch-wallpaper >/dev/null 2>&1; then
+            exec novaarch-wallpaper pick
+        fi
+        echo "novaarch-wallpaper not found" >&2
+        exit 1
+        ;;
+    "")
+        if command -v wofi >/dev/null 2>&1 && [[ -n "${WAYLAND_DISPLAY:-}" ]]; then
+            CHOICE=$(printf "%b\n" "$THEMES" | wofi --dmenu --prompt "Theme:" || true)
+        elif command -v fzf >/dev/null 2>&1; then
+            CHOICE=$(printf "%b\n" "$THEMES" | fzf --prompt="Theme: " || true)
+        else
+            CHOICE="zero-day"
+        fi
+        if [[ "$CHOICE" == "wallpaper" ]] && command -v novaarch-wallpaper >/dev/null 2>&1; then
+            exec novaarch-wallpaper pick
+        fi
+        ;;
+    *)
+        CHOICE="$1"
+        ;;
+esac
+
+[[ -n "${CHOICE:-}" ]] || exit 0
+
+case "$CHOICE" in
+    zero-day)
+        BG="#08080f"; SURFACE="#14101f"; FG="#e2e6f5"; MUTED="#5e5f80"
+        ACCENT="#9e6bff"; BORDER="#9e6bff"; SEL_BG="#2e0d1d"; SEL_FG="#ffffff"
+        CURSOR="#ffffff"; RED="#c9183a"; GREEN="#26e084"; YELLOW="#e0b85c"
+        BLUE="#4075ff"; MAGENTA="#a86bff"; CYAN="#26d4eb"
+        BRED="#eb3b5a"; BGREEN="#57f5a8"; BYELLOW="#f5d680"
+        BBLUE="#709bff"; BMAGENTA="#c99cff"; BCYAN="#6be8fa"; BWHITE="#ffffff"
+        HYPR_ACTIVE='{ colors = { "rgba(8f0924ee)", "rgba(9e6bffee)", "rgba(2b5ce6ee)", "rgba(26e084ee)" }, angle = 45 }'
+        HYPR_BORDER_GRADIENT='rgba(8f0924ee) rgba(9e6bffee) rgba(2b5ce6ee) rgba(26e084ee) 45deg'
+        HYPR_INACTIVE='"rgba(4a0a1aaa)"'
+        ;;
+    tokyo-night)
+        BG="#1a1b26"; SURFACE="#24283b"; FG="#c0caf5"; MUTED="#565f89"
+        ACCENT="#7aa2f7"; BORDER="#7aa2f7"; SEL_BG="#33467c"; SEL_FG="#c0caf5"
+        CURSOR="#c0caf5"; RED="#f7768e"; GREEN="#9ece6a"; YELLOW="#e0af68"
+        BLUE="#7aa2f7"; MAGENTA="#bb9af7"; CYAN="#7dcfff"
+        BRED="#f7768e"; BGREEN="#9ece6a"; BYELLOW="#e0af68"
+        BBLUE="#7aa2f7"; BMAGENTA="#bb9af7"; BCYAN="#7dcfff"; BWHITE="#c0caf5"
+        HYPR_ACTIVE='"rgba(7aa2f7ee)"'
+        HYPR_BORDER_GRADIENT='rgba(7aa2f7ee)'
+        HYPR_INACTIVE='"rgba(414868aa)"'
+        ;;
+    gruvbox)
+        BG="#282828"; SURFACE="#3c3836"; FG="#ebdbb2"; MUTED="#928374"
+        ACCENT="#fabd2f"; BORDER="#fabd2f"; SEL_BG="#504945"; SEL_FG="#fbf1c7"
+        CURSOR="#ebdbb2"; RED="#cc241d"; GREEN="#98971a"; YELLOW="#d79921"
+        BLUE="#458588"; MAGENTA="#b16286"; CYAN="#689d6a"
+        BRED="#fb4934"; BGREEN="#b8bb26"; BYELLOW="#fabd2f"
+        BBLUE="#83a598"; BMAGENTA="#d3869b"; BCYAN="#8ec07c"; BWHITE="#ebdbb2"
+        HYPR_ACTIVE='"rgba(fabd2fee)"'
+        HYPR_BORDER_GRADIENT='rgba(fabd2fee)'
+        HYPR_INACTIVE='"rgba(504945aa)"'
+        ;;
+    cyan-dark)
+        BG="#141417"; SURFACE="#1f2026"; FG="#e6e6e6"; MUTED="#707580"
+        ACCENT="#33ccff"; BORDER="#33ccff"; SEL_BG="#224455"; SEL_FG="#ffffff"
+        CURSOR="#e6e6e6"; RED="#ff5555"; GREEN="#50fa7b"; YELLOW="#f1fa8c"
+        BLUE="#33ccff"; MAGENTA="#bd93f9"; CYAN="#8be9fd"
+        BRED="#ff6e6e"; BGREEN="#69ff94"; BYELLOW="#ffffa5"
+        BBLUE="#55ddff"; BMAGENTA="#d6acff"; BCYAN="#a4ffff"; BWHITE="#ffffff"
+        HYPR_ACTIVE='"rgba(33ccffee)"'
+        HYPR_BORDER_GRADIENT='rgba(33ccffee)'
+        HYPR_INACTIVE='"rgba(595959aa)"'
+        ;;
+    wallpaper)
+        if ! command -v matugen >/dev/null 2>&1 || ! command -v jq >/dev/null 2>&1; then
+            echo "matugen and jq are required for --from-wallpaper" >&2
+            exit 1
+        fi
+        mg_json=$(matugen image "$WALLPAPER_IMG" --json hex 2>/dev/null || true)
+        [[ -n "$mg_json" ]] || { echo "matugen failed on $WALLPAPER_IMG" >&2; exit 1; }
+        mg_pick() {
+            jq -r "$1 // \"$2\"" <<<"$mg_json"
+        }
+        BG=$(mg_pick '.colors.dark.background // .colors.dark.surface' '#08080f')
+        SURFACE=$(mg_pick '.colors.dark.surface_container_high // .colors.dark.surface_variant // .colors.dark.surface' '#14101f')
+        FG=$(mg_pick '.colors.dark.on_surface // .colors.dark.on_background' '#e2e6f5')
+        MUTED=$(mg_pick '.colors.dark.outline // .colors.dark.on_surface_variant' '#5e5f80')
+        ACCENT=$(mg_pick '.colors.dark.primary' '#9e6bff')
+        BORDER="$ACCENT"
+        SEL_BG=$(mg_pick '.colors.dark.primary_container // .colors.dark.secondary_container' '#2e0d1d')
+        SEL_FG=$(mg_pick '.colors.dark.on_primary_container // .colors.dark.on_surface' '#ffffff')
+        CURSOR="$FG"
+        RED=$(mg_pick '.colors.dark.error' '#c9183a')
+        GREEN=$(mg_pick '.colors.dark.tertiary' '#26e084')
+        YELLOW=$(mg_pick '.colors.dark.secondary' '#e0b85c')
+        BLUE="$ACCENT"
+        MAGENTA=$(mg_pick '.colors.dark.secondary' '#a86bff')
+        CYAN=$(mg_pick '.colors.dark.tertiary' '#26d4eb')
+        BRED="$RED"; BGREEN="$GREEN"; BYELLOW="$YELLOW"
+        BBLUE="$BLUE"; BMAGENTA="$MAGENTA"; BCYAN="$CYAN"; BWHITE="$FG"
+        a_hex="${ACCENT#\#}"
+        t_hex="${CYAN#\#}"
+        HYPR_ACTIVE="{ colors = { \"rgba(${a_hex}ee)\", \"rgba(${t_hex}ee)\" }, angle = 45 }"
+        HYPR_BORDER_GRADIENT="rgba(${a_hex}ee) rgba(${t_hex}ee) 45deg"
+        HYPR_INACTIVE="\"rgba(${MUTED#\#}aa)\""
+        ;;
+    *)
+        echo "Unknown theme: $CHOICE" >&2
+        exit 1
+        ;;
+esac
+
+mkdir -p "$STATE_DIR"
+
+printf '%s\n' "$CHOICE" > "$STATE_DIR/theme-name"
+
+cat > "$STATE_DIR/hypr-theme.lua" <<EOF
+-- Generated by novaarch-theme ($CHOICE)
+local active_border_color = ${HYPR_ACTIVE}
+local inactive_border_color = ${HYPR_INACTIVE}
+
+hl.config({
+    general = {
+        col = {
+            active_border   = active_border_color,
+            inactive_border = inactive_border_color,
+        },
+    },
+    group = {
+        col = {
+            border_active   = active_border_color,
+            border_inactive = inactive_border_color,
+        },
+    },
+})
+EOF
+
+cat > "$STATE_DIR/waybar-theme.css" <<EOF
+/* Generated by novaarch-theme ($CHOICE) */
+@define-color bg ${BG};
+@define-color surface ${SURFACE};
+@define-color fg ${FG};
+@define-color muted ${MUTED};
+@define-color accent ${ACCENT};
+@define-color border ${BORDER};
+@define-color urgent ${RED};
+@define-color green ${GREEN};
+@define-color yellow ${YELLOW};
+EOF
+
+cp "$STATE_DIR/waybar-theme.css" "$STATE_DIR/wofi-theme.css"
+
+cat > "$STATE_DIR/ghostty-theme.conf" <<EOF
+# Generated by novaarch-theme ($CHOICE)
+background = ${BG}
+foreground = ${FG}
+cursor-color = ${CURSOR}
+cursor-text = ${BG}
+selection-background = ${SEL_BG}
+selection-foreground = ${SEL_FG}
+palette = 0=${BG}
+palette = 1=${RED}
+palette = 2=${GREEN}
+palette = 3=${YELLOW}
+palette = 4=${BLUE}
+palette = 5=${MAGENTA}
+palette = 6=${CYAN}
+palette = 7=${FG}
+palette = 8=${MUTED}
+palette = 9=${BRED}
+palette = 10=${BGREEN}
+palette = 11=${BYELLOW}
+palette = 12=${BBLUE}
+palette = 13=${BMAGENTA}
+palette = 14=${BCYAN}
+palette = 15=${BWHITE}
+EOF
+
+cat > "$STATE_DIR/kitty-theme.conf" <<EOF
+# Generated by novaarch-theme ($CHOICE)
+background ${BG}
+foreground ${FG}
+selection_background ${SEL_BG}
+selection_foreground ${SEL_FG}
+cursor ${CURSOR}
+cursor_text_color ${BG}
+active_border_color ${ACCENT}
+active_tab_background ${ACCENT}
+color0 ${BG}
+color1 ${RED}
+color2 ${GREEN}
+color3 ${YELLOW}
+color4 ${BLUE}
+color5 ${MAGENTA}
+color6 ${CYAN}
+color7 ${FG}
+color8 ${MUTED}
+color9 ${BRED}
+color10 ${BGREEN}
+color11 ${BYELLOW}
+color12 ${BBLUE}
+color13 ${BMAGENTA}
+color14 ${BCYAN}
+color15 ${BWHITE}
+EOF
+
+cat > "$STATE_DIR/mako.conf" <<EOF
+# Generated by novaarch-theme ($CHOICE)
+font=BitstromWera Nerd Font 10
+background-color=${BG}
+text-color=${FG}
+border-color=${ACCENT}
+border-size=2
+border-radius=8
+padding=12
+margin=10
+default-timeout=5000
+layer=overlay
+anchor=top-right
+max-visible=5
+sort=-time
+
+[urgency=high]
+border-color=${RED}
+default-timeout=0
+EOF
+
+cat > "$STATE_DIR/hyprlock-colors.conf" <<EOF
+# Generated by novaarch-theme ($CHOICE)
+\$bg = rgb(${BG#\#})
+\$surface = rgb(${SURFACE#\#})
+\$fg = rgb(${FG#\#})
+\$muted = rgb(${MUTED#\#})
+\$accent = rgb(${ACCENT#\#})
+\$red = rgb(${RED#\#})
+EOF
+
+OMARCHY_THEME_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/current/theme"
+mkdir -p "$OMARCHY_THEME_DIR"
+
+cat > "$OMARCHY_THEME_DIR/colors.toml" <<EOF
+# Generated by novaarch-theme ($CHOICE)
+mode = "dark"
+
+accent = "${ACCENT}"
+selection = "${SEL_BG}"
+muted = "${MUTED}"
+
+splash_accent = "${RED}"
+splash_foreground = "${FG}"
+
+background = "${BG}"
+dark_background = "${BG}"
+darker_background = "${BG}"
+lighter_background = "${SURFACE}"
+
+foreground = "${FG}"
+dark_foreground = "${MUTED}"
+light_foreground = "${FG}"
+bright_foreground = "${BWHITE}"
+
+hyprland_active_border = "${HYPR_BORDER_GRADIENT}"
+hyprland_inactive_border = "rgba(4a0a1aaa)"
+
+red = "${RED}"
+yellow = "${YELLOW}"
+orange = "${RED}"
+green = "${GREEN}"
+cyan = "${CYAN}"
+blue = "${BLUE}"
+magenta = "${MAGENTA}"
+brown = "${MUTED}"
+
+bright_red = "${BRED}"
+bright_yellow = "${BYELLOW}"
+bright_green = "${BGREEN}"
+bright_cyan = "${BCYAN}"
+bright_blue = "${BBLUE}"
+bright_magenta = "${BMAGENTA}"
+EOF
+
+cat > "$OMARCHY_THEME_DIR/shell.toml" <<EOF
+# Generated by novaarch-theme ($CHOICE)
+[bar]
+background = "${BG}"
+background-alpha = 0.92
+text = "${FG}"
+active = "${RED}"
+scale-with-font = true
+size-horizontal = 26
+size-vertical = 28
+
+[hyprland]
+active-border = "${HYPR_BORDER_GRADIENT}"
+active-border-foreground = "${HYPR_BORDER_GRADIENT}"
+
+[controls]
+normal-color = "${FG}"
+normal-fill-alpha = 0.04
+normal-border = "${FG}"
+normal-border-width = 1
+normal-border-alpha = 0.4
+hover-cursor-color = "${FG}"
+hover-cursor-fill-alpha = 0.08
+hover-cursor-border = "${FG}"
+hover-cursor-border-width = 1
+hover-cursor-border-alpha = 0.25
+focus-color = "${FG}"
+focus-fill-alpha = 0.08
+focus-border = "${FG}"
+focus-border-width = 1
+focus-border-alpha = 0.25
+selected-color = "${FG}"
+selected-fill-alpha = 0.18
+selected-border = "${FG}"
+selected-border-width = 0
+selected-border-alpha = 1.0
+pressed-fill-alpha = 0.22
+selection-fill-alpha = 0.35
+
+[spacing]
+scale = 1.0
+scale-with-font = true
+
+[font]
+base-size = 12
+
+[popups]
+background = "${SURFACE}"
+background-alpha = 0.96
+text = "${FG}"
+border = "hyprland.active-border"
+border-alpha = 1.0
+
+[tooltip]
+background = "${BG}"
+background-alpha = 0.97
+text = "${FG}"
+border = "hyprland.active-border-foreground"
+border-alpha = 1.0
+
+[notifications]
+background = "${SURFACE}"
+background-alpha = 0.96
+text = "${FG}"
+border = "hyprland.active-border"
+border-alpha = 1.0
+countdown = "${ACCENT}"
+
+[launcher]
+background = "${BG}"
+background-alpha = 0.95
+text = "${FG}"
+border = "hyprland.active-border-foreground"
+border-alpha = 1.0
+scrim = "${BG}"
+scrim-alpha = 0.5
+selected-background = "${FG}"
+selected-background-alpha = 0.08
+selected-text = "${ACCENT}"
+selected-border = "hyprland.active-border-foreground"
+selected-border-alpha = 0.25
+
+[menu]
+background = "${BG}"
+background-alpha = 0.96
+text = "${FG}"
+border = "hyprland.active-border-foreground"
+border-alpha = 1.0
+scrim = "${BG}"
+scrim-alpha = 0.5
+selected-background = "${FG}"
+selected-background-alpha = 0.08
+selected-text = "${ACCENT}"
+selected-border = "hyprland.active-border-foreground"
+selected-border-alpha = 0.25
+
+[polkit]
+background = "${SURFACE}"
+background-alpha = 0.96
+text = "${FG}"
+text-error = "${RED}"
+border = "hyprland.active-border"
+border-error = "${RED}"
+border-alpha = 1.0
+scrim = "${BG}"
+scrim-alpha = 0.5
+accent = "${ACCENT}"
+
+[lock]
+background = "${BG}"
+background-alpha = 0.8
+text = "${FG}"
+placeholder = "${MUTED}"
+text-error = "${RED}"
+border = "hyprland.active-border"
+border-active = "hyprland.active-border"
+border-error = "${RED}"
+border-alpha = 1.0
+selection = "${ACCENT}"
+selection-alpha = 0.45
+
+[image-picker]
+text = "${FG}"
+selected-border = "${ACCENT}"
+selected-border-alpha = 1.0
+unselected-border = "${FG}"
+unselected-border-alpha = 0.28
+EOF
+
+if [[ $NO_RELOAD -eq 0 ]]; then
+    if command -v hyprctl >/dev/null 2>&1 && [[ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]]; then
+        hyprctl reload >/dev/null 2>&1 || true
+    fi
+    pkill -SIGUSR2 waybar 2>/dev/null || true
+    pkill -SIGUSR1 kitty 2>/dev/null || true
+    pkill -SIGUSR2 ghostty 2>/dev/null || true
+    if command -v makoctl >/dev/null 2>&1; then
+        makoctl reload >/dev/null 2>&1 || true
+    fi
+fi
+
+echo "Applied theme: $CHOICE"

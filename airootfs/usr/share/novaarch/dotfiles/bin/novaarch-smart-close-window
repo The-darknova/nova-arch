@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Close active window with confirmation for protected apps (terminals, editors, AI tools).
+CONFIG_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/novaarch/protected-windows.conf"
+LOCAL_CONFIG_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/novaarch/protected-windows.local.conf"
+
+active=$(hyprctl activewindow -j 2>/dev/null || echo "{}")
+address=$(echo "$active" | jq -r '.address // empty')
+[[ -n "$address" && "$address" != "null" ]] || exit 0
+
+class=$(echo "$active" | jq -r '.class // empty')
+if [[ "$class" == "zenity" ]]; then
+    hyprctl eval "hl.dispatch(hl.dsp.window.close({ window = \"address:$address\" }))" >/dev/null 2>&1 || true
+    exit 0
+fi
+
+initial_class=$(echo "$active" | jq -r '.initialClass // empty')
+title=$(echo "$active" | jq -r '.title // empty')
+
+is_protected=0
+shopt -s nocasematch
+
+for cfg in "$CONFIG_FILE" "$LOCAL_CONFIG_FILE"; do
+    [[ -f "$cfg" ]] || continue
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        line=$(echo "$line" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
+        [[ -z "$line" || "$line" =~ ^# ]] && continue
+        if [[ "$class" =~ $line || "$initial_class" =~ $line || "$title" =~ $line ]]; then
+            is_protected=1
+            break 2
+        fi
+    done < "$cfg"
+done
+
+close_window() {
+    if hyprctl clients -j 2>/dev/null | jq -e ".[] | select(.address == \"$address\")" >/dev/null 2>&1; then
+        hyprctl eval "hl.dispatch(hl.dsp.window.close({ window = \"address:$address\" }))" >/dev/null 2>&1 || true
+    fi
+}
+
+if [[ $is_protected -eq 1 ]]; then
+    if command -v zenity >/dev/null 2>&1; then
+        pidof zenity >/dev/null 2>&1 && exit 0
+        escaped_title=$(echo "$title" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g')
+        if [[ ${#escaped_title} -gt 60 ]]; then
+            escaped_title="${escaped_title:0:57}..."
+        fi
+        [[ -z "$escaped_title" ]] && escaped_title="$class"
+        escaped_class=$(echo "$class" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g')
+
+        if zenity --question \
+            --title="Confirm Close" \
+            --icon-name="dialog-warning" \
+            --width=420 \
+            --default-cancel \
+            --ok-label="Close Window" \
+            --cancel-label="Cancel" \
+            --text="Are you sure you want to close this window?\n\n<b>${escaped_title}</b>\n<span size='small' color='gray'>Class: ${escaped_class}</span>" 2>/dev/null; then
+            close_window
+        fi
+    elif command -v wofi >/dev/null 2>&1; then
+        choice=$(printf "Cancel\nClose Window\n" | wofi --dmenu --prompt "Close ${class}?" || true)
+        [[ "$choice" == "Close Window" ]] && close_window
+    else
+        close_window
+    fi
+else
+    close_window
+fi

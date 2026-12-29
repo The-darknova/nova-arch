@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# PipeWire volume helper (wpctl) with 150% ceiling and replacement notifications
+action="${1:-}"
+[[ -n "$action" ]] || { echo "Usage: $(basename "$0") <raise|lower|+N|-N|mute-toggle|mic-mute>" >&2; exit 1; }
+
+notify_vol() {
+    if command -v novaarch-osd >/dev/null 2>&1; then
+        novaarch-osd volume && return 0
+    fi
+    local info pct
+    info=$(wpctl get-volume @DEFAULT_AUDIO_SINK@ 2>/dev/null || return 0)
+    pct=$(awk '{ printf "%d", $2 * 100 + 0.5 }' <<< "$info")
+    if [[ "$info" == *"[MUTED]"* ]]; then
+        notify-send -h string:x-canonical-private-synchronous:volume -t 1200 "Volume" "Muted (${pct}%)" 2>/dev/null || true
+    else
+        notify-send -h string:x-canonical-private-synchronous:volume -t 1200 "Volume" "${pct}%" 2>/dev/null || true
+    fi
+}
+
+case "$action" in
+    raise)
+        wpctl set-mute @DEFAULT_AUDIO_SINK@ 0
+        wpctl set-volume -l 1.5 @DEFAULT_AUDIO_SINK@ 5%+
+        notify_vol
+        ;;
+    lower)
+        wpctl set-mute @DEFAULT_AUDIO_SINK@ 0
+        wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-
+        notify_vol
+        ;;
+    +[0-9]*)
+        wpctl set-mute @DEFAULT_AUDIO_SINK@ 0
+        wpctl set-volume -l 1.5 @DEFAULT_AUDIO_SINK@ "${action#+}%+"
+        notify_vol
+        ;;
+    -[0-9]*)
+        wpctl set-mute @DEFAULT_AUDIO_SINK@ 0
+        wpctl set-volume @DEFAULT_AUDIO_SINK@ "${action#-}%-"
+        notify_vol
+        ;;
+    mute-toggle)
+        wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle
+        notify_vol
+        ;;
+    mic-mute)
+        wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle
+        if command -v novaarch-osd >/dev/null 2>&1; then
+            novaarch-osd mic
+        else
+            notify-send -h string:x-canonical-private-synchronous:mic -t 1200 "Microphone" "Toggled mute" 2>/dev/null || true
+        fi
+        ;;
+    *)
+        echo "Unknown volume action: $action" >&2
+        exit 1
+        ;;
+esac

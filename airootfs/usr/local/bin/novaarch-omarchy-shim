@@ -1,0 +1,379 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Vanilla-Arch compatibility shim for Omarchy widget plugins calling omarchy-* helpers.
+# Symlinked as /usr/local/bin/omarchy-* via: novaarch-omarchy-shim --install-links /usr/local/bin
+
+SHIM_LINKS=(
+    omarchy-shell
+    omarchy-bar
+    omarchy-plugin-list
+    omarchy-plugin-catalog
+    omarchy-plugin-validate
+    omarchy-plugin-add
+    omarchy-plugin-enable
+    omarchy-plugin-disable
+    omarchy-plugin-remove
+    omarchy-plugin-update
+    omarchy-notification-send
+    omarchy-audio-output-sink
+    omarchy-audio-output-set-default
+    omarchy-audio-input-set-default
+    omarchy-audio-sink-availability
+    omarchy-audio-output-volume
+    omarchy-brightness-display
+    omarchy-launch-tui
+    omarchy-launch-floating-terminal-with-presentation
+    omarchy-launch-or-focus-tui
+    omarchy-launch-browser
+    omarchy-system-lock
+    omarchy-system-sleep-lock
+    omarchy-toggle-nightlight
+    omarchy-toggle-bar
+    omarchy-update
+    omarchy-update-available
+    omarchy-hyprland-workspace-layout-current
+    omarchy-hyprland-workspace-layout-toggle
+    omarchy-bar-text-color
+    omarchy-restart-hyprctl
+    omarchy-menu
+    omarchy-clipboard-open
+    omarchy-clipboard-paste-text
+    omarchy-clipboard-paste-file
+    omarchy-menu-emoji-insert
+    omarchy-notifications-state
+    omarchy-osd
+    omarchy-hyprland-focus-app
+    omarchy-theme-bg-set
+)
+
+install_links() {
+    local target_dir="${1:-/usr/local/bin}"
+    mkdir -p "$target_dir"
+    local name
+    for name in "${SHIM_LINKS[@]}"; do
+        ln -sfn "novaarch-omarchy-shim" "${target_dir}/${name}"
+    done
+}
+
+shim_notify() {
+    command -v notify-send >/dev/null 2>&1 || return 0
+    local urgency="normal" app_name="" icon="" expire=""
+    local -a pos=()
+    while (( $# > 0 )); do
+        case "$1" in
+            -u|--urgency)
+                urgency="${2:-normal}"
+                shift 2
+                ;;
+            -a|--app-name)
+                app_name="${2:-}"
+                shift 2
+                ;;
+            -i|--icon|--image)
+                icon="${2:-}"
+                shift 2
+                ;;
+            -t|--expire-time)
+                expire="${2:-}"
+                shift 2
+                ;;
+            --glyph|-r|--replace-id)
+                shift 2
+                ;;
+            --sticky|--transient|-p|--print-id)
+                shift
+                ;;
+            --exec|--action|--with)
+                shift
+                while (( $# > 0 )) && [[ "$1" != --* ]]; do
+                    shift
+                done
+                ;;
+            --)
+                shift
+                pos+=("$@")
+                break
+                ;;
+            *)
+                pos+=("$1")
+                shift
+                ;;
+        esac
+    done
+    local -a args=(-u "$urgency")
+    [[ -n "$app_name" ]] && args+=(-a "$app_name")
+    [[ -n "$icon" ]] && args+=(-i "$icon")
+    [[ -n "$expire" ]] && args+=(-t "$expire")
+    notify-send "${args[@]}" -- "${pos[@]}" >/dev/null 2>&1 || true
+}
+
+shim_sink_availability() {
+    local kind="sinks"
+    local header="Sink #"
+    if [[ "${1:-}" == "sources" ]]; then
+        kind="sources"
+        header="Source #"
+    fi
+    command -v pactl >/dev/null 2>&1 || return 0
+    LC_ALL=C pactl list "$kind" 2>/dev/null | awk -v header="$header" '
+      function emit() {
+        if (name != "") print name "\t" (avail ? 1 : 0)
+      }
+      index($0, header) == 1 { emit(); name=""; avail=1; next }
+      /^[[:space:]]*Name:/ { name=$2; next }
+      /Active Port:/ { active_port=$3; next }
+      /not available/ && active_port != "" && index($0, active_port) > 0 { avail=0; next }
+      END { emit() }
+    '
+}
+
+shim_launch_tui() {
+    if (( $# == 0 )); then
+        return 0
+    fi
+    if command -v ghostty >/dev/null 2>&1; then
+        exec ghostty -e "$@"
+    elif command -v kitty >/dev/null 2>&1; then
+        exec kitty -e "$@"
+    fi
+}
+
+shim_volume() {
+    command -v wpctl >/dev/null 2>&1 || return 0
+    local arg="${1:-}"
+    case "$arg" in
+        raise) wpctl set-volume -l 1.5 @DEFAULT_AUDIO_SINK@ 5%+ ;;
+        lower) wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%- ;;
+        mute)  wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle ;;
+        +*)    wpctl set-volume -l 1.5 @DEFAULT_AUDIO_SINK@ "${arg#+}+" ;;
+        *-)    wpctl set-volume @DEFAULT_AUDIO_SINK@ "$arg" ;;
+        "")    ;;
+        *)     wpctl set-volume -l 1.5 @DEFAULT_AUDIO_SINK@ "$arg" ;;
+    esac
+}
+
+dispatch() {
+    local cmd="$1"
+    shift || true
+    case "$cmd" in
+        omarchy-shell)
+            exec novaarch-shell ipc "$@"
+            ;;
+        omarchy-bar)
+            exec novaarch-bar "$@"
+            ;;
+        omarchy-plugin-list|omarchy-plugin-catalog|omarchy-plugin-validate|omarchy-plugin-add|omarchy-plugin-enable|omarchy-plugin-disable|omarchy-plugin-remove|omarchy-plugin-update)
+            exec novaarch-plugin "${cmd#omarchy-plugin-}" "$@"
+            ;;
+        omarchy-notification-send)
+            shim_notify "$@"
+            ;;
+        omarchy-audio-output-sink)
+            if [[ -n "${1:-}" ]]; then
+                printf '%s\n' "$1"
+            elif command -v pactl >/dev/null 2>&1; then
+                pactl get-default-sink 2>/dev/null || true
+            fi
+            ;;
+        omarchy-audio-output-set-default)
+            [[ -n "${1:-}" ]] && command -v pactl >/dev/null 2>&1 && pactl set-default-sink "$1"
+            ;;
+        omarchy-audio-input-set-default)
+            [[ -n "${1:-}" ]] && command -v pactl >/dev/null 2>&1 && pactl set-default-source "$1"
+            ;;
+        omarchy-audio-sink-availability)
+            shim_sink_availability "$@"
+            ;;
+        omarchy-audio-output-volume)
+            shim_volume "$@"
+            ;;
+        omarchy-brightness-display)
+            [[ -n "${1:-}" ]] && command -v brightnessctl >/dev/null 2>&1 && brightnessctl set "$1" >/dev/null
+            ;;
+        omarchy-launch-tui|omarchy-launch-floating-terminal-with-presentation|omarchy-launch-or-focus-tui)
+            shim_launch_tui "$@"
+            ;;
+        omarchy-launch-browser)
+            if [[ -n "${BROWSER:-}" ]] && command -v "$BROWSER" >/dev/null 2>&1; then
+                exec "$BROWSER" "$@"
+            elif command -v zen-browser >/dev/null 2>&1; then
+                exec zen-browser "$@"
+            elif command -v chromium >/dev/null 2>&1; then
+                exec chromium "$@"
+            elif command -v xdg-open >/dev/null 2>&1; then
+                exec xdg-open "${1:-https://archlinux.org}"
+            fi
+            ;;
+        omarchy-system-lock|omarchy-system-sleep-lock)
+            if command -v novaarch-shell >/dev/null 2>&1; then
+                local lock_res
+                lock_res=$(novaarch-shell ipc lock lock 2>/dev/null || true)
+                if [[ "$lock_res" == "ok" ]]; then
+                    exit 0
+                fi
+            fi
+            exec hyprlock
+            ;;
+        omarchy-toggle-nightlight)
+            if pgrep -x hyprsunset >/dev/null 2>&1; then
+                pkill -x hyprsunset
+            elif command -v hyprsunset >/dev/null 2>&1; then
+                nohup hyprsunset -t 4500 >/dev/null 2>&1 &
+            fi
+            ;;
+        omarchy-toggle-bar)
+            local flag="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/toggles/bar-hidden"
+            mkdir -p "$(dirname "$flag")"
+            if [[ -f "$flag" ]]; then
+                rm -f "$flag"
+            else
+                : >"$flag"
+            fi
+            if command -v novaarch-shell >/dev/null 2>&1; then
+                novaarch-shell ipc -q bar reload || true
+            fi
+            ;;
+        omarchy-update)
+            exec novaarch-update "$@"
+            ;;
+        omarchy-update-available)
+            if command -v checkupdates >/dev/null 2>&1 && [[ -n "$(checkupdates 2>/dev/null || true)" ]]; then
+                exit 0
+            fi
+            exit 1
+            ;;
+        omarchy-hyprland-workspace-layout-current)
+            if command -v hyprctl >/dev/null 2>&1; then
+                hyprctl getoption general:layout -j 2>/dev/null | jq -r '.str // "scrolling"' || printf 'scrolling\n'
+            else
+                printf 'scrolling\n'
+            fi
+            ;;
+        omarchy-hyprland-workspace-layout-toggle)
+            if command -v hyprctl >/dev/null 2>&1; then
+                local cur
+                cur=$(hyprctl getoption general:layout -j 2>/dev/null | jq -r '.str // "scrolling"' || echo "scrolling")
+                if [[ "$cur" == "scrolling" ]]; then
+                    hyprctl keyword general:layout dwindle >/dev/null 2>&1 || true
+                else
+                    hyprctl keyword general:layout scrolling >/dev/null 2>&1 || true
+                fi
+            fi
+            ;;
+        omarchy-bar-text-color)
+            printf 'theme\n'
+            ;;
+        omarchy-restart-hyprctl)
+            command -v hyprctl >/dev/null 2>&1 && hyprctl reload >/dev/null 2>&1 || true
+            ;;
+        omarchy-menu)
+            if [[ "${1:-}" == "toggle" ]]; then
+                shift
+            fi
+            local target_menu="${1:-root}"
+            novaarch-shell ipc shell toggle omarchy.menu "{\"menu\":\"${target_menu}\"}"
+            ;;
+        omarchy-clipboard-open)
+            exec novaarch-shell ipc shell toggle omarchy.clipboard
+            ;;
+        omarchy-clipboard-paste-text)
+            local copy_only=0 use_shift_insert=0 history_index="" text=""
+            while (( $# > 0 )); do
+                case "$1" in
+                    --shift-insert|--universal) use_shift_insert=1; shift ;;
+                    --copy-only) copy_only=1; shift ;;
+                    --history-index)
+                        history_index="${2:-}"
+                        shift 2
+                        ;;
+                    *) break ;;
+                esac
+            done
+            if [[ -n "$history_index" ]]; then
+                local hist="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/clipboard-history.json"
+                if [[ -r "$hist" && "$history_index" =~ ^[0-9]+$ ]]; then
+                    jq -rj --argjson idx "$history_index" '.[$idx] | select(type=="object" and .type=="text") | .text' "$hist" | wl-copy
+                    use_shift_insert=1
+                fi
+            else
+                text="${1:-}"
+                [[ -n "$text" ]] && printf '%s' "$text" | wl-copy
+            fi
+            if (( ! copy_only )) && command -v wtype >/dev/null 2>&1; then
+                sleep 0.15
+                if (( use_shift_insert )); then
+                    wtype -M shift -k Insert -m shift 2>/dev/null || true
+                else
+                    wtype -- "$text" 2>/dev/null || true
+                fi
+            fi
+            ;;
+        omarchy-clipboard-paste-file)
+            local copy_only=0
+            if [[ "${1:-}" == "--copy-only" ]]; then
+                copy_only=1
+                shift
+            fi
+            local mime="${1:-}" path="${2:-}"
+            [[ -n "$mime" && -r "$path" ]] || exit 1
+            wl-copy --type "$mime" <"$path"
+            if (( ! copy_only )) && command -v wtype >/dev/null 2>&1; then
+                sleep 0.15
+                wtype -M shift -k Insert -m shift 2>/dev/null || true
+            fi
+            ;;
+        omarchy-menu-emoji-insert)
+            local emoji="${1:-}"
+            [[ -n "$emoji" ]] || exit 0
+            printf '%s' "$emoji" | wl-copy --type text/plain --sensitive
+            if command -v wtype >/dev/null 2>&1; then
+                sleep 0.15
+                wtype -M shift -k Insert -m shift 2>/dev/null || true
+            fi
+            ;;
+        omarchy-notifications-state)
+            novaarch-shell ipc notifications isDnd 2>/dev/null || printf 'off\n'
+            ;;
+        omarchy-osd)
+            exec novaarch-osd "$@"
+            ;;
+        omarchy-hyprland-focus-app)
+            [[ -n "${1:-}" ]] && command -v hyprctl >/dev/null 2>&1 && hyprctl dispatch focuswindow "class:${1}" >/dev/null 2>&1 || true
+            ;;
+        omarchy-theme-bg-set)
+            exec novaarch-wallpaper set "$@"
+            ;;
+        *)
+            printf 'novaarch-omarchy-shim: unknown command "%s"\n' "$cmd" >&2
+            exit 1
+            ;;
+    esac
+}
+
+main() {
+    local invoked
+    invoked="$(basename "$0")"
+    if [[ "$invoked" == "novaarch-omarchy-shim" ]]; then
+        case "${1:-}" in
+            --install-links)
+                install_links "${2:-/usr/local/bin}"
+                ;;
+            --list-links)
+                printf '%s\n' "${SHIM_LINKS[@]}"
+                ;;
+            -h|--help|"")
+                printf 'Usage: novaarch-omarchy-shim [--install-links [dir] | --list-links | <omarchy-cmd> [args...]]\n'
+                ;;
+            *)
+                dispatch "$@"
+                ;;
+        esac
+    else
+        dispatch "$invoked" "$@"
+    fi
+}
+
+if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
+    main "$@"
+fi

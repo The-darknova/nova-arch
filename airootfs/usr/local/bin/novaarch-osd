@@ -1,0 +1,132 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Rich floating OSD helper for Nova Arch Quickshell (omarchy.osd).
+# Falls back cleanly to notify-send when Quickshell is not running.
+
+emit_osd() {
+    local payload="$1"
+    local fallback_title="${2:-OSD}"
+    local fallback_body="${3:-}"
+    if command -v novaarch-shell >/dev/null 2>&1; then
+        if novaarch-shell ipc shell summon omarchy.osd "$payload" >/dev/null 2>&1; then
+            return 0
+        fi
+    fi
+    if command -v notify-send >/dev/null 2>&1 && [[ -n "$fallback_body" ]]; then
+        notify-send -h "string:x-canonical-private-synchronous:${fallback_title}" \
+            -t 1200 "$fallback_title" "$fallback_body" >/dev/null 2>&1 || true
+    fi
+}
+
+cmd_volume() {
+    local info pct max=100 icon sink payload
+    info=$(wpctl get-volume @DEFAULT_AUDIO_SINK@ 2>/dev/null || return 0)
+    pct=$(awk '{ printf "%d", $2 * 100 + 0.5 }' <<<"$info")
+    if (( pct > 100 )); then
+        max=150
+    fi
+    if [[ "$info" == *"[MUTED]"* ]]; then
+        icon="volume-muted"
+    elif (( pct <= 0 )); then
+        icon="volume-muted"
+    elif (( pct <= 33 )); then
+        icon="volume-low"
+    elif (( pct <= 66 )); then
+        icon="volume-medium"
+    else
+        icon="volume-high"
+    fi
+    sink=""
+    if command -v pactl >/dev/null 2>&1; then
+        sink=$(pactl get-default-sink 2>/dev/null || true)
+    fi
+    payload=$(jq -cn \
+        --arg icon "$icon" \
+        --argjson value "$pct" \
+        --argjson max "$max" \
+        --arg sink "$sink" \
+        'if $sink == "" then {icon:$icon, value:$value, max:$max, duration:1200}
+         else {icon:$icon, value:$value, max:$max, duration:1200, audioSink:$sink} end')
+    emit_osd "$payload" "Volume" "${pct}%"
+}
+
+cmd_mic() {
+    local info icon msg payload
+    info=$(wpctl get-volume @DEFAULT_AUDIO_SOURCE@ 2>/dev/null || return 0)
+    if [[ "$info" == *"[MUTED]"* ]]; then
+        icon="microphone-muted"
+        msg="Muted"
+    else
+        icon="microphone"
+        msg="Live"
+    fi
+    payload=$(jq -cn --arg icon "$icon" --arg message "$msg" '{icon:$icon, message:$message, duration:1200}')
+    emit_osd "$payload" "Microphone" "$msg"
+}
+
+cmd_brightness() {
+    command -v brightnessctl >/dev/null 2>&1 || return 0
+    local raw pct payload
+    raw=$(brightnessctl -m 2>/dev/null | head -n 1 || true)
+    pct=$(awk -F',' '{ gsub(/%/, "", $4); print int($4) }' <<<"$raw")
+    [[ "$pct" =~ ^[0-9]+$ ]] || return 0
+    payload=$(jq -cn --argjson value "$pct" '{icon:"brightness", value:$value, max:100, duration:1200}')
+    emit_osd "$payload" "Brightness" "${pct}%"
+}
+
+cmd_media() {
+    local action="${1:-play}"
+    local label="${2:-}"
+    local icon="media-play"
+    case "$action" in
+        play)     icon="media-play" ;;
+        pause)    icon="media-pause" ;;
+        next)     icon="media-next" ;;
+        previous|prev) icon="media-previous" ;;
+    esac
+    if [[ -z "$label" ]] && command -v playerctl >/dev/null 2>&1; then
+        label=$(playerctl metadata --format '{{title}}' 2>/dev/null || true)
+    fi
+    if [[ -z "$label" ]]; then
+        label="${action^}"
+    fi
+    local payload
+    payload=$(jq -cn --arg icon "$icon" --arg message "$label" '{icon:$icon, message:$message, duration:1400}')
+    emit_osd "$payload" "Media" "$label"
+}
+
+cmd_text() {
+    local icon="${1:-}"
+    local message="${2:-}"
+    local duration="${3:-1400}"
+    [[ -n "$message" ]] || return 0
+    [[ "$duration" =~ ^[0-9]+$ ]] || duration=1400
+    local payload
+    payload=$(jq -cn --arg icon "$icon" --arg message "$message" --argjson duration "$duration" \
+        '{icon:$icon, message:$message, duration:$duration}')
+    emit_osd "$payload" "Nova Arch" "$message"
+}
+
+main() {
+    local cmd="${1:-}"
+    shift || true
+    case "$cmd" in
+        volume)     cmd_volume "$@" ;;
+        mic)        cmd_mic "$@" ;;
+        brightness) cmd_brightness "$@" ;;
+        media)      cmd_media "$@" ;;
+        text)       cmd_text "$@" ;;
+        -h|--help|"")
+            printf 'Usage: novaarch-osd <volume|mic|brightness|media <play|pause|next|previous> [label]|text <icon> <message> [duration]>\n'
+            ;;
+        *)
+            printf 'novaarch-osd: unknown command "%s"\n' "$cmd" >&2
+            exit 1
+            ;;
+    esac
+}
+
+if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
+    main "$@"
+fi
