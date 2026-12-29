@@ -1,11 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Minimal Anarchy-style TUI & declarative installer for Nova Arch
+# Guided Omarchy-style gum TUI & declarative installer for Nova Arch
 # Interactive:  /root/install.sh
 # Unattended:   /root/install.sh --config <profile.env> [--yes]
 
-TITLE="Nova Arch Installer"
 LOG_FILE="/var/log/novaarch-install.log"
 CLEANUP_ACTIVE=0
 
@@ -200,8 +199,8 @@ log() {
 }
 
 die() {
-    if [[ "${NON_INTERACTIVE:-0}" -eq 0 ]] && command -v dialog >/dev/null 2>&1; then
-        dialog --title "Error" --msgbox "$1" 10 60
+    if [[ "${NON_INTERACTIVE:-0}" -eq 0 ]] && command -v gum >/dev/null 2>&1; then
+        gum style --border normal --border-foreground 1 --foreground 1 --padding "0 2" "Error: $1" >&2
     else
         printf 'Error: %s\n' "$1" >&2
     fi
@@ -219,7 +218,27 @@ cleanup() {
     fi
 }
 
-prompt_validated() {
+ui_banner() {
+    local boot_mode="$1"
+    local gpu_vendors="${2:-generic}"
+    local net_state="Offline"
+    if curl -fsS --max-time 2 https://archlinux.org >/dev/null 2>&1; then
+        net_state="Online"
+    fi
+    clear 2>/dev/null || true
+    gum style --border normal --border-foreground 5 --foreground 7 --bold --padding "0 2" \
+        "NOVA ARCH INSTALLER"
+    gum style --foreground 7 --faint \
+        "Boot: ${boot_mode^^} | GPU: ${gpu_vendors:-generic} | Network: ${net_state}"
+    printf '\n'
+}
+
+ui_step() {
+    printf '\n'
+    gum style --foreground 5 --bold "==> $1"
+}
+
+ui_input_validated() {
     local prompt="$1"
     local default="$2"
     local validator="$3"
@@ -227,32 +246,127 @@ prompt_validated() {
     local value
 
     while true; do
-        value=$(dialog --stdout --title "$TITLE" --inputbox "$prompt" 8 65 "$default") || exit 0
+        value=$(gum input --header "$prompt" --value "$default" --cursor.foreground 5 --prompt "> ") || return 1
         if "$validator" "$value"; then
             printf '%s' "$value"
             return 0
         fi
-        dialog --title "Invalid Input" --msgbox "$errmsg" 8 60
+        gum style --foreground 1 "  $errmsg"
     done
 }
 
-prompt_password_confirmed() {
+ui_password_confirmed() {
     local label="$1"
     local p1 p2
 
     while true; do
-        p1=$(dialog --stdout --title "$TITLE" --passwordbox "Enter $label:" 8 55) || exit 0
+        p1=$(gum input --password --header "Enter $label:" --cursor.foreground 5 --prompt "> ") || return 1
         if [[ -z "$p1" ]]; then
-            dialog --title "Invalid Input" --msgbox "$label cannot be empty." 8 50
+            gum style --foreground 1 "  $label cannot be empty."
             continue
         fi
-        p2=$(dialog --stdout --title "$TITLE" --passwordbox "Confirm $label:" 8 55) || exit 0
+        p2=$(gum input --password --header "Confirm $label:" --cursor.foreground 5 --prompt "> ") || return 1
         if [[ "$p1" == "$p2" ]]; then
             printf '%s' "$p1"
             return 0
         fi
-        dialog --title "Mismatch" --msgbox "Entries did not match. Please try again." 8 50
+        gum style --foreground 1 "  Entries did not match. Please try again."
     done
+}
+
+ensure_online_interactive() {
+    while ! curl -fsS --max-time 5 https://archlinux.org >/dev/null 2>&1; do
+        if gum confirm --default=true --affirmative="Open Wi-Fi / Network (nmtui)" --negative="Cancel" \
+            "No internet connection detected. Open network setup?"; then
+            nmtui || true
+        else
+            return 1
+        fi
+    done
+    return 0
+}
+
+detect_default_timezone() {
+    local tz
+    tz=$(curl -fsS --max-time 3 https://ipapi.co/timezone 2>/dev/null || true)
+    if [[ -n "$tz" ]] && validate_timezone "$tz"; then
+        printf '%s' "$tz"
+    else
+        printf 'UTC'
+    fi
+}
+
+choose_keymap() {
+    local choice
+    choice=$(gum choose --header "Select keyboard layout:" --cursor "> " --cursor.foreground 5 \
+        "us" "fr" "de" "uk" "es" "ca" "Other...") || return 1
+    if [[ "$choice" == "Other..." ]]; then
+        choice=$(ui_input_validated \
+            "Enter console/keyboard layout (e.g. us, fr, de-latin1):" \
+            "us" \
+            validate_keymap \
+            "Enter a valid keymap name.") || return 1
+    fi
+    loadkeys "$choice" 2>/dev/null || true
+    printf '%s' "$choice"
+}
+
+choose_timezone() {
+    local detected
+    detected=$(detect_default_timezone)
+    if gum confirm --default=true "Use detected timezone: ${detected}?"; then
+        printf '%s' "$detected"
+        return 0
+    fi
+    local -a zones=()
+    mapfile -t zones < <(find /usr/share/zoneinfo -type f ! -path '*/right/*' ! -path '*/posix/*' -printf '%P\n' 2>/dev/null | grep -E '/' | sort)
+    if [[ ${#zones[@]} -gt 0 ]]; then
+        local picked
+        picked=$(printf '%s\n' "${zones[@]}" | gum filter --header "Select timezone:" --placeholder "Search (e.g. Africa/Lome, UTC)..." --height 12) || return 1
+        if [[ -n "$picked" ]] && validate_timezone "$picked"; then
+            printf '%s' "$picked"
+            return 0
+        fi
+    fi
+    ui_input_validated \
+        "Enter timezone (e.g. UTC, Africa/Lome, America/New_York):" \
+        "$detected" \
+        validate_timezone \
+        "Timezone not found in /usr/share/zoneinfo/."
+}
+
+choose_roles() {
+    local -a options=()
+    local -a defaults=()
+    local r desc label selected_csv
+    for r in "${NOVAARCH_ROLES[@]}"; do
+        desc=$(role_description "$r")
+        # Avoid commas in option labels because gum splits --selected on commas.
+        label=$(printf '%-10s - %s' "$r" "${desc//,/ /}")
+        options+=("$label")
+        if [[ "$(role_default_state "$r")" == "on" ]]; then
+            defaults+=("$label")
+        fi
+    done
+    local IFS=,
+    selected_csv="${defaults[*]}"
+    unset IFS
+
+    local raw
+    raw=$(gum choose --no-limit --height 10 \
+        --header "Select tech role profiles (Space to toggle, Enter to continue):" \
+        --cursor "> " \
+        --cursor-prefix "[ ] " \
+        --selected-prefix "[x] " \
+        --unselected-prefix "[ ] " \
+        --cursor.foreground 5 \
+        --selected.foreground 5 \
+        --selected="$selected_csv" \
+        "${options[@]}") || return 1
+
+    if [[ -n "$raw" ]]; then
+        awk '{print $1}' <<<"$raw"
+    fi
 }
 
 preflight_checks() {
@@ -262,7 +376,7 @@ preflight_checks() {
 
     local -a required_cmds=(sgdisk pacstrap genfstab arch-chroot curl blkid lsblk partprobe udevadm)
     if [[ "$NON_INTERACTIVE" -eq 0 ]]; then
-        required_cmds+=(dialog)
+        required_cmds+=(gum)
     fi
     local cmd
     for cmd in "${required_cmds[@]}"; do
@@ -277,8 +391,10 @@ preflight_checks() {
 
     timedatectl set-ntp true 2>/dev/null || true
 
-    if ! curl -fsS --max-time 10 https://archlinux.org >/dev/null 2>&1; then
-        die "No internet connection detected.\n\nConnect using 'nmtui' or:\n  nmcli device wifi connect \"<SSID>\" --ask\n\nThen run /root/install.sh again."
+    if [[ "$NON_INTERACTIVE" -eq 1 ]]; then
+        if ! curl -fsS --max-time 10 https://archlinux.org >/dev/null 2>&1; then
+            die "No internet connection detected."
+        fi
     fi
 }
 
@@ -389,138 +505,188 @@ main() {
             [[ "$reply" =~ ^[Yy]$ ]] || exit 0
         fi
     else
-        # 1. Select target disk
-        local -a disks=()
-        local line dev size model
-        while IFS= read -r line; do
-            dev=$(awk '{print $1}' <<<"$line")
-            size=$(awk '{print $2}' <<<"$line")
-            model=$(cut -d' ' -f3- <<<"$line")
-            disks+=("/dev/$dev" "$size ${model:-Disk}")
-        done < <(lsblk -dno NAME,SIZE,MODEL | grep -Ev '^(loop|sr|rom|ram)')
+        local gpu_preview
+        gpu_preview=$(detect_gpu_vendors "$(lspci | grep -iE 'vga|3d' || true)")
 
-        [[ ${#disks[@]} -gt 0 ]] || die "No suitable disks found."
+        while true; do
+            ui_banner "$boot_mode" "$gpu_preview"
+            local action
+            action=$(gum choose --header "Welcome to Nova Arch. Choose an option:" --cursor "> " --cursor.foreground 5 \
+                "Quick Install (Recommended) - 5-step Omarchy-style setup" \
+                "Custom Install - Full control (kernel, filesystem, desktop, SSH)" \
+                "Configure Network / Wi-Fi (nmtui)" \
+                "Rescue / Live Shell" \
+                "Reboot" \
+                "Power Off") || exit 0
 
-        disk=$(dialog --stdout --title "$TITLE" --menu "Select target disk (WILL BE WIPED):" 15 65 6 "${disks[@]}") || exit 0
+            case "$action" in
+                "Configure Network / Wi-Fi (nmtui)")
+                    nmtui || true
+                    continue
+                    ;;
+                "Rescue / Live Shell")
+                    clear 2>/dev/null || true
+                    exit 0
+                    ;;
+                "Reboot")
+                    reboot
+                    exit 0
+                    ;;
+                "Power Off")
+                    poweroff
+                    exit 0
+                    ;;
+            esac
 
-        # 2. Kernel choice
-        kernel=$(dialog --stdout --title "$TITLE" --menu "Select kernel:" 12 52 4 \
-            "linux"     "Standard Arch kernel" \
-            "linux-lts" "Long-Term Support (stable)" \
-            "linux-zen" "Desktop-tuned low-latency kernel") || exit 0
+            local mode="quick"
+            [[ "$action" == Custom* ]] && mode="custom"
 
-        # 3. Filesystem choice
-        fs=$(dialog --stdout --title "$TITLE" --menu "Select root filesystem:" 12 52 3 \
-            "ext4"  "Simple, fast, reliable" \
-            "btrfs" "Subvolumes, snapshots & zstd compression") || exit 0
+            ensure_online_interactive || continue
 
-        snap_limit="5"
-        if [[ "$fs" == "btrfs" ]]; then
-            snap_limit=$(dialog --stdout --title "$TITLE" --menu "Select snapshot retention limit (old snapshots kept):" 13 60 4 \
-                "5"         "Default (keep 5 old snapshots)" \
-                "3"         "Minimal (keep 3 old snapshots)" \
-                "7"         "Weekly-style (keep 7 old snapshots)" \
-                "unlimited" "Keep all snapshots (watch disk space)") || exit 0
-        fi
+            # 1. Select target disk
+            local -a disk_options=()
+            local line dev size model
+            while IFS= read -r line; do
+                dev=$(awk '{print $1}' <<<"$line")
+                size=$(awk '{print $2}' <<<"$line")
+                model=$(cut -d' ' -f3- <<<"$line")
+                disk_options+=("/dev/${dev}  ${size}  ${model:-Disk}")
+            done < <(lsblk -dno NAME,SIZE,MODEL | grep -Ev '^(loop|sr|rom|ram)')
 
-        # 4. Desktop / WM preset
-        de=$(dialog --stdout --title "$TITLE" --menu "Select environment preset:" 11 60 2 \
-            "hyprland" "Minimal Hyprland (greetd + tuigreet login)" \
-            "none"     "Minimal TTY only") || exit 0
+            [[ ${#disk_options[@]} -gt 0 ]] || die "No suitable disks found."
 
-        # 5. Tech role profiles checklist
-        local -a checklist_items=()
-        local r
-        for r in "${NOVAARCH_ROLES[@]}"; do
-            checklist_items+=("$r" "$(role_description "$r")" "$(role_default_state "$r")")
-        done
-        roles_raw=$(dialog --stdout --title "$TITLE" --checklist \
-            "Select tech role profiles (Space to toggle):" 18 78 8 \
-            "${checklist_items[@]}") || exit 0
-        roles_raw="${roles_raw//\"/}"
-        read -r -a selected_roles <<<"$roles_raw"
+            ui_step "Target Disk"
+            local disk_choice
+            disk_choice=$(gum choose --header "Select target disk (WILL BE WIPED):" --cursor "> " --cursor.foreground 5 \
+                "${disk_options[@]}") || continue
+            disk=$(awk '{print $1}' <<<"$disk_choice")
 
-        # 6. Hostname, user, password, locale, keymap, SSH key, dotfiles & options
-        hostname=$(prompt_validated \
-            "Enter hostname:" \
-            "novaarch" \
-            validate_hostname \
-            "Use 1-63 alphanumeric chars or hyphens (no leading/trailing hyphen).")
-
-        username=$(prompt_validated \
-            "Enter username:" \
-            "user" \
-            validate_username \
-            "Use lowercase letters, digits, '_' or '-' (not root/greeter/nobody).")
-
-        user_pass=$(prompt_password_confirmed "password for $username (also used for root)")
-
-        timezone=$(prompt_validated \
-            "Enter timezone (e.g. UTC, Africa/Lome, America/New_York):" \
-            "UTC" \
-            validate_timezone \
-            "Timezone not found in /usr/share/zoneinfo/.")
-
-        keymap=$(prompt_validated \
-            "Enter console/keyboard layout (e.g. us, fr, de):" \
-            "us" \
-            validate_keymap \
-            "Enter a valid keymap name (letters, digits, '_', '-', '.', '/').")
-
-        ssh_pubkey=$(prompt_validated \
-            "SSH public key or github:<username> (optional, blank to skip):" \
-            "" \
-            validate_ssh_pubkey \
-            "Provide a valid SSH public key, github:<username>, or leave blank.")
-
-        dotfiles_repo=$(prompt_validated \
-            "Git dotfiles repo URL (optional, blank to skip):" \
-            "https://github.com/The-darknova/my-arch-dotfiles.git" \
-            validate_dotfiles_url \
-            "Enter a valid https://, http://, or git@ URL, or leave blank.")
-
-        if dialog --title "$TITLE" --yesno "Enable full-disk LUKS2 encryption on the root partition?" 8 60; then
-            use_luks="yes"
-            luks_pass=$(prompt_password_confirmed "LUKS2 encryption passphrase")
-        else
-            use_luks="no"
-            luks_pass=""
-        fi
-
-        if dialog --title "$TITLE" --yesno "Bootstrap 'yay-bin' AUR helper on install?" 8 55; then
+            # Defaults for Quick Install
+            kernel="linux"
+            fs="btrfs"
+            snap_limit="5"
+            de="hyprland"
+            ssh_pubkey=""
+            dotfiles_repo="https://github.com/The-darknova/my-arch-dotfiles.git"
             install_yay="yes"
-        else
-            install_yay="no"
-        fi
+            install_flea="no"
 
-        install_flea="no"
-        if [[ "$de" == "hyprland" ]]; then
-            if dialog --title "$TITLE" --yesno "Install Flea file manager from GitHub (optional)?" 8 55; then
-                install_flea="yes"
+            if [[ "$mode" == "custom" ]]; then
+                ui_step "System Options"
+                local kernel_choice fs_choice de_choice
+                kernel_choice=$(gum choose --header "Select kernel:" --cursor "> " --cursor.foreground 5 \
+                    "linux      - Standard Arch kernel" \
+                    "linux-lts  - Long-Term Support (stable)" \
+                    "linux-zen  - Desktop-tuned low-latency kernel") || continue
+                kernel=$(awk '{print $1}' <<<"$kernel_choice")
+
+                fs_choice=$(gum choose --header "Select root filesystem:" --cursor "> " --cursor.foreground 5 \
+                    "btrfs  - Subvolumes, snapshots & zstd compression" \
+                    "ext4   - Simple, fast, reliable") || continue
+                fs=$(awk '{print $1}' <<<"$fs_choice")
+
+                if [[ "$fs" == "btrfs" ]]; then
+                    local snap_choice
+                    snap_choice=$(gum choose --header "Snapshot retention limit:" --cursor "> " --cursor.foreground 5 \
+                        "5         - Default (keep 5 old snapshots)" \
+                        "3         - Minimal (keep 3 old snapshots)" \
+                        "7         - Weekly-style (keep 7 old snapshots)" \
+                        "unlimited - Keep all snapshots") || continue
+                    snap_limit=$(awk '{print $1}' <<<"$snap_choice")
+                fi
+
+                de_choice=$(gum choose --header "Select desktop environment:" --cursor "> " --cursor.foreground 5 \
+                    "hyprland  - Minimal Hyprland (greetd + tuigreet)" \
+                    "none      - Minimal TTY only") || continue
+                de=$(awk '{print $1}' <<<"$de_choice")
             fi
-        fi
 
-        # 7. Final confirmation
-        dialog --title "Confirm Wipe" --yesno \
-"Ready to install Nova Arch:
+            # 2. Keyboard & Timezone
+            ui_step "Keyboard & Timezone"
+            keymap=$(choose_keymap) || continue
+            timezone=$(choose_timezone) || continue
 
-Disk:       $disk (ALL DATA WILL BE ERASED)
-Boot mode:  $boot_mode
-Kernel:     $kernel
-Filesystem: $fs
-Encryption: $use_luks
-Desktop:    $de
-Roles:      ${selected_roles[*]:-none}
-Hostname:   $hostname
-User:       $username (root password matches user)
-Timezone:   $timezone
-Keymap:     $keymap
-SSH Key:    ${ssh_pubkey:+configured}
-AUR (yay):  $install_yay
-Flea FM:    $install_flea
-Dotfiles:   ${dotfiles_repo:-none}
+            # 3. User account
+            ui_step "User Account"
+            username=$(ui_input_validated \
+                "Username:" \
+                "user" \
+                validate_username \
+                "Use lowercase letters, digits, '_' or '-' (not root/greeter/nobody).") || continue
+            user_pass=$(ui_password_confirmed "password for $username (also used for root)") || continue
+            hostname=$(ui_input_validated \
+                "Hostname:" \
+                "novaarch" \
+                validate_hostname \
+                "Use 1-63 alphanumeric chars or hyphens (no leading/trailing hyphen).") || continue
 
-Proceed?" 24 66 || exit 0
+            # 4. Encryption
+            ui_step "Security"
+            if gum confirm --default=false "Enable full-disk LUKS2 encryption on root partition?"; then
+                use_luks="yes"
+                luks_pass=$(ui_password_confirmed "LUKS2 encryption passphrase") || continue
+            else
+                use_luks="no"
+                luks_pass=""
+            fi
+
+            # 5. Tech role profiles
+            ui_step "Role Profiles"
+            local roles_out
+            roles_out=$(choose_roles) || continue
+            selected_roles=()
+            if [[ -n "$roles_out" ]]; then
+                mapfile -t selected_roles <<<"$roles_out"
+            fi
+
+            if [[ "$mode" == "custom" ]]; then
+                ui_step "Extras"
+                ssh_pubkey=$(ui_input_validated \
+                    "SSH public key or github:<username> (optional, blank to skip):" \
+                    "" \
+                    validate_ssh_pubkey \
+                    "Provide a valid SSH public key, github:<username>, or leave blank.") || continue
+                dotfiles_repo=$(ui_input_validated \
+                    "Git dotfiles repo URL (optional, blank to skip):" \
+                    "https://github.com/The-darknova/my-arch-dotfiles.git" \
+                    validate_dotfiles_url \
+                    "Enter a valid https://, http://, or git@ URL, or leave blank.") || continue
+                if gum confirm --default=true "Bootstrap 'yay-bin' AUR helper on install?"; then
+                    install_yay="yes"
+                else
+                    install_yay="no"
+                fi
+                if [[ "$de" == "hyprland" ]]; then
+                    if gum confirm --default=false "Install Flea file manager from GitHub?"; then
+                        install_flea="yes"
+                    fi
+                fi
+            fi
+
+            # Final confirmation summary card
+            clear 2>/dev/null || true
+            gum style --border normal --border-foreground 5 --padding "1 2" \
+                "Ready to install Nova Arch" \
+                "" \
+                "Disk:       ${disk} (ALL DATA WILL BE ERASED)" \
+                "Boot mode:  ${boot_mode}" \
+                "Kernel:     ${kernel}" \
+                "Filesystem: ${fs}" \
+                "Encryption: ${use_luks}" \
+                "Desktop:    ${de}" \
+                "Roles:      ${selected_roles[*]:-none}" \
+                "Hostname:   ${hostname}" \
+                "User:       ${username}" \
+                "Timezone:   ${timezone}" \
+                "Keymap:     ${keymap}" \
+                "AUR (yay):  ${install_yay}" \
+                "Dotfiles:   ${dotfiles_repo:-none}"
+            printf '\n'
+            if gum confirm --default=false --affirmative="Erase & Install" --negative="Back to Menu" \
+                "Erase ALL data on ${disk} and install Nova Arch?"; then
+                break
+            fi
+        done
     fi
 
     log "Starting Nova Arch install on $disk (kernel=$kernel, fs=$fs, luks=$use_luks, de=$de, roles=${selected_roles[*]:-none})"
@@ -559,7 +725,7 @@ Proceed?" 24 66 || exit 0
         sgdisk -n 1:0:+2M -t 1:ef02 -c 1:BIOSBOOT "$disk"
         sgdisk -n 2:0:+1G -t 2:8300 -c 2:BOOT "$disk"
         sgdisk -n 3:0:0   -t 3:8300 -c 3:ROOT "$disk"
-        partprobe "$disk"
+        partprobe "$disk" || partx -u "$disk" || true
         udevadm settle
         mkfs.ext4 -F -L BOOT "$part_boot"
     else
@@ -567,7 +733,7 @@ Proceed?" 24 66 || exit 0
         part_root="${parts[1]}"
         sgdisk -n 1:0:+1G -t 1:ef00 -c 1:EFI "$disk"
         sgdisk -n 2:0:0   -t 2:8300 -c 2:ROOT "$disk"
-        partprobe "$disk"
+        partprobe "$disk" || partx -u "$disk" || true
         udevadm settle
         mkfs.fat -F32 -n EFI "$part_boot"
     fi
@@ -1069,7 +1235,22 @@ MIME
     fi
 
     if [[ "$NON_INTERACTIVE" -eq 0 ]]; then
-        dialog --title "$TITLE" --msgbox "$done_msg" 13 58
+        printf '\n'
+        gum style --border normal --border-foreground 2 --foreground 2 --padding "1 2" \
+            "Installation complete!" \
+            "" \
+            "Post-install tools:" \
+            "  novaarch-update" \
+            "  novaarch-role list" \
+            "  novaarch-snapshot list" \
+            "  novaarch-security status"
+        if [[ "$de" == "hyprland" ]]; then
+            gum style --foreground 7 "Tip: run 'fprintd-enroll' after login to register your fingerprint."
+        fi
+        printf '\n'
+        if gum confirm --default=true "Reboot into Nova Arch now?"; then
+            reboot
+        fi
     else
         printf '%b\n' "$done_msg"
     fi

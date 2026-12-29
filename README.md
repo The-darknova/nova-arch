@@ -4,8 +4,8 @@ A lean, Anarchy-style custom Arch Linux live, rescue, and installer ISO built wi
 
 ## Features
 - **UEFI & Legacy BIOS Live & Rescue ISO**: `systemd-boot` (UEFI) and `syslinux` (Legacy BIOS), root autologin on `tty1`, `NetworkManager`, `systemd-timesyncd`, plus recovery tools (`tmux`, `openssh`, `rsync`, `wireguard-tools`, `nmap`, `tcpdump`, `mtr`, `bind`, `nvme-cli`, `smartmontools`, `hdparm`, `testdisk`, `ddrescue`, `chntpw`, `lsof`, `jq`).
-- **Dual-Mode Installer (`/root/install.sh`)**:
-  - Interactive `dialog` TUI with role profile checklist, input validation, password confirmation, optional SSH public key (`github:<user>` or literal key), and cleanup trap.
+- **Guided Omarchy-Style Installer (`/root/install.sh`)**:
+  - Auto-launches a clean `gum` TUI on `tty1` with **Quick Install** (5-step setup with sensible defaults), **Custom Install** (kernel, filesystem, desktop, SSH, dotfiles), built-in Wi-Fi/Network (`nmtui`), and **Rescue Shell**.
   - Unattended declarative mode: `/root/install.sh --config <profile.env> [--yes]` (see [examples/workstation.env.example](examples/workstation.env.example)).
 - **Encryption & Rollback**: Optional LUKS2 full-disk encryption (`sd-encrypt` + `rd.luks.name`), `ext4` or `btrfs` subvolumes (`@`, `@home`, `@snapshots`, `@var_log`, `@var_cache`) with `zstd` compression and Snapper.
 - **Kernel & GPU Detection**: `linux`, `linux-lts`, or `linux-zen`, auto CPU microcode, and GPU-aware drivers (`nvidia-open-dkms` with early KMS, AMD, Intel).

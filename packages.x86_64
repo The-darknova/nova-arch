@@ -12,6 +12,7 @@ mkinitcpio-archiso
 efibootmgr
 syslinux
 gptfdisk
+parted
 dosfstools
 e2fsprogs
 btrfs-progs
@@ -28,7 +29,7 @@ ca-certificates
 # Installer & essentials
 arch-install-scripts
 curl
-dialog
+gum
 git
 nano
 sudo

@@ -85,7 +85,7 @@ mapfile -t pkg_lines < <(grep -Ev '^\s*(#|$)' packages.x86_64)
 dupes=$(printf '%s\n' "${pkg_lines[@]}" | sort | uniq -d)
 assert_eq "no duplicate packages in packages.x86_64" "" "$dupes"
 
-for req in gptfdisk dialog arch-install-scripts networkmanager curl cryptsetup btrfs-progs mkinitcpio-archiso syslinux \
+for req in gptfdisk parted gum arch-install-scripts networkmanager curl cryptsetup btrfs-progs mkinitcpio-archiso syslinux \
     wireless-regdb usbutils dmidecode exfatprogs ntfs-3g 7zip pv \
     tmux openssh testdisk ddrescue nvme-cli smartmontools wireguard-tools nmap; do
     assert_true "packages.x86_64 includes $req" grep -qx "$req" packages.x86_64
@@ -98,6 +98,7 @@ for tool in novaarch-role novaarch-snapshot novaarch-security novaarch-update; d
     assert_true "profiledef.sh sets 0:0:755 for $tool" grep -qF "[\"/usr/local/bin/${tool}\"]=\"0:0:755\"" profiledef.sh
 done
 assert_true "autologin.conf exists with --autologin root" grep -q -- '--autologin root' airootfs/etc/systemd/system/getty@tty1.service.d/autologin.conf
+assert_true ".bash_profile auto-launches /root/install.sh on tty1" grep -q '/root/install.sh' airootfs/root/.bash_profile
 assert_eq "NetworkManager symlink target" "/usr/lib/systemd/system/NetworkManager.service" "$(readlink airootfs/etc/systemd/system/multi-user.target.wants/NetworkManager.service)"
 assert_eq "systemd-timesyncd symlink target" "/usr/lib/systemd/system/systemd-timesyncd.service" "$(readlink airootfs/etc/systemd/system/sysinit.target.wants/systemd-timesyncd.service)"
 assert_true "profiledef.sh uses bios.syslinux bootmode" grep -qF "bios.syslinux" profiledef.sh
@@ -114,6 +115,8 @@ assert_false "no obsolete nvidia-dkms" grep -qE '\bnvidia-dkms\b' airootfs/root/
 assert_false "no obsolete libva-mesa-driver" grep -qE '\blibva-mesa-driver\b' airootfs/root/install.sh
 assert_false "no ufw --force enable inside chroot" grep -q 'ufw --force enable' airootfs/root/install.sh
 assert_false "no makepkg -si inside non-interactive bootstrap" grep -q 'makepkg -si' airootfs/root/install.sh
+assert_true "install.sh uses gum TUI" grep -qE '\bgum\b' airootfs/root/install.sh
+assert_false "install.sh no longer depends on dialog" grep -qE '\bdialog\b' airootfs/root/install.sh
 assert_true "uses nvidia-open-dkms" grep -qE '\bnvidia-open-dkms\b' airootfs/root/install.sh
 assert_true "uses sd-encrypt" grep -qE '\bsd-encrypt\b' airootfs/root/install.sh
 assert_true "uses rd.luks.name=" grep -q 'rd\.luks\.name=' airootfs/root/install.sh
