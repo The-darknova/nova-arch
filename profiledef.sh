@@ -27,6 +27,7 @@ file_permissions=(
   ["/usr/local/bin/novaarch-bar"]="0:0:755"
   ["/usr/local/bin/novaarch-osd"]="0:0:755"
   ["/usr/local/bin/novaarch-wallpaper"]="0:0:755"
+  ["/usr/local/bin/novaarch-trigger"]="0:0:755"
   ["/usr/local/bin/novaarch-omarchy-shim"]="0:0:755"
   ["/usr/share/novaarch/dotfiles/install.sh"]="0:0:755"
 )

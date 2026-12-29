@@ -46,6 +46,7 @@ jobs:
           mapfile -t pkgs < <(grep -Ev '^\s*(#|$)' packages.x86_64)
           for pkg in "${pkgs[@]}" grub \
             quickshell qt6-svg qt6-multimedia qt6-5compat socat inotify-tools cava python libpulse wtype matugen awww \
+            tesseract tesseract-data-eng zbar qrencode speedtest-cli \
             linux-firmware-amd linux-firmware-amdgpu linux-firmware-atheros \
             linux-firmware-broadcom linux-firmware-cirrus linux-firmware-intel \
             linux-firmware-marvell linux-firmware-mediatek linux-firmware-nvidia \
@@ -99,11 +100,12 @@ jobs:
           test -f "/tmp/archiso-tmp/x86_64/airootfs/usr/share/novaarch/omarchy-compat/shell/plugins/polkit/PolkitAgent.qml"
           test -f "/tmp/archiso-tmp/x86_64/airootfs/usr/share/novaarch/omarchy-compat/shell/plugins/dock/Dock.qml"
           test -f "/tmp/archiso-tmp/x86_64/airootfs/usr/share/novaarch/omarchy-compat/shell/plugins/plugin-manager/PluginManager.qml"
+          test -f "/tmp/archiso-tmp/x86_64/airootfs/usr/share/novaarch/omarchy-compat/shell/plugins/reminders/ReminderFlow.qml"
           test -x "/tmp/archiso-tmp/x86_64/airootfs/usr/share/novaarch/dotfiles/install.sh"
           test -f "/tmp/archiso-tmp/x86_64/airootfs/usr/share/novaarch/dotfiles/.config/hypr/hyprland.lua"
           test "$(find /tmp/archiso-tmp/x86_64/airootfs/usr/share/novaarch/themes -maxdepth 1 -name '*.env' | wc -l)" -ge 15
           test "$(find /tmp/archiso-tmp/x86_64/airootfs/usr/share/novaarch/wallpapers -maxdepth 1 -name '*.jpg' | wc -l)" -ge 15
-          for tool in novaarch-shell novaarch-plugin novaarch-bar novaarch-osd novaarch-wallpaper novaarch-omarchy-shim; do
+          for tool in novaarch-shell novaarch-plugin novaarch-bar novaarch-osd novaarch-wallpaper novaarch-trigger novaarch-omarchy-shim; do
             test -x "/tmp/archiso-tmp/x86_64/airootfs/usr/local/bin/${tool}" || { echo "Missing tool in live ISO: ${tool}" >&2; exit 1; }
           done
           grep -qE '^Server = https://' /tmp/archiso-tmp/x86_64/airootfs/etc/pacman.d/mirrorlist

@@ -62,6 +62,7 @@ SCRIPTS=(
     airootfs/usr/local/bin/novaarch-bar
     airootfs/usr/local/bin/novaarch-osd
     airootfs/usr/local/bin/novaarch-wallpaper
+    airootfs/usr/local/bin/novaarch-trigger
     airootfs/usr/local/bin/novaarch-omarchy-shim
     tests/validate.sh
 )
@@ -99,7 +100,7 @@ done
 
 echo "=== 4. Live ISO overlay checks ==="
 assert_true "airootfs/root/install.sh is executable" test -x airootfs/root/install.sh
-for tool in novaarch-role novaarch-snapshot novaarch-security novaarch-update novaarch-shell novaarch-plugin novaarch-bar novaarch-osd novaarch-wallpaper novaarch-omarchy-shim; do
+for tool in novaarch-role novaarch-snapshot novaarch-security novaarch-update novaarch-shell novaarch-plugin novaarch-bar novaarch-osd novaarch-wallpaper novaarch-trigger novaarch-omarchy-shim; do
     assert_true "airootfs/usr/local/bin/$tool is executable" test -x "airootfs/usr/local/bin/$tool"
     assert_true "profiledef.sh sets 0:0:755 for $tool" grep -qF "[\"/usr/local/bin/${tool}\"]=\"0:0:755\"" profiledef.sh
 done
@@ -398,6 +399,7 @@ for cf in \
     shell/plugins/dock/Dock.qml \
     shell/plugins/plugin-manager/manifest.json \
     shell/plugins/plugin-manager/PluginManager.qml \
+    shell/plugins/reminders/ReminderFlow.qml \
     default/pam/omarchy-lock-password \
     default/pam/omarchy-lock-fingerprint \
     default/i18n/en/shell.json \
@@ -412,7 +414,7 @@ done
 
 assert_true "omarchy-menu.jsonc parses as valid JSONC" bash -c "sed '/^[[:space:]]*\/\//d' '$COMPAT_DIR/default/omarchy/omarchy-menu.jsonc' | jq -e . >/dev/null"
 
-for pkg in quickshell qt6-svg qt6-multimedia qt6-5compat socat inotify-tools cava python libpulse wtype matugen awww; do
+for pkg in quickshell qt6-svg qt6-multimedia qt6-5compat socat inotify-tools cava python libpulse wtype matugen awww tesseract tesseract-data-eng zbar qrencode speedtest-cli; do
     assert_true "install.sh hyprland preset includes $pkg" grep -qE "\b${pkg}\b" airootfs/root/install.sh
 done
 
@@ -434,6 +436,7 @@ assert_true "novaarch-plugin catalog discovers omarchy.lock" jq -e 'any(.[]; .id
 assert_true "novaarch-plugin catalog discovers omarchy.polkit" jq -e 'any(.[]; .id == "omarchy.polkit")' >/dev/null <<<"$cat_out"
 assert_true "novaarch-plugin catalog discovers omarchy.dock" jq -e 'any(.[]; .id == "omarchy.dock")' >/dev/null <<<"$cat_out"
 assert_true "novaarch-plugin catalog discovers novaarch.plugins" jq -e 'any(.[]; .id == "novaarch.plugins")' >/dev/null <<<"$cat_out"
+assert_true "novaarch-plugin catalog discovers omarchy.reminders" jq -e 'any(.[]; .id == "omarchy.reminders")' >/dev/null <<<"$cat_out"
 assert_true "novaarch-plugin validate accepts novaarch.plugins" ./airootfs/usr/local/bin/novaarch-plugin validate "$COMPAT_DIR/shell/plugins/plugin-manager"
 assert_true "install.sh installs omarchy-lock-password PAM" grep -qF 'omarchy-lock-password' airootfs/root/install.sh
 assert_true "install.sh installs omarchy-lock-fingerprint PAM" grep -qF 'omarchy-lock-fingerprint' airootfs/root/install.sh
@@ -492,6 +495,31 @@ assert_true "shim installs omarchy-menu-emoji-insert symlink" test -L "$plugin_t
 assert_true "shim installs omarchy-osd symlink" test -L "$plugin_tmp/bin/omarchy-osd"
 assert_true "shim installs omarchy-theme-bg-set symlink" test -L "$plugin_tmp/bin/omarchy-theme-bg-set"
 assert_true "shim installs omarchy-system-sleep-lock symlink" test -L "$plugin_tmp/bin/omarchy-system-sleep-lock"
+assert_true "shim installs omarchy-toggle-idle symlink" test -L "$plugin_tmp/bin/omarchy-toggle-idle"
+assert_true "shim installs omarchy-capture-text symlink" test -L "$plugin_tmp/bin/omarchy-capture-text"
+assert_true "shim installs omarchy-capture-qr symlink" test -L "$plugin_tmp/bin/omarchy-capture-qr"
+assert_true "shim installs omarchy-reminder symlink" test -L "$plugin_tmp/bin/omarchy-reminder"
+assert_true "shim installs omarchy-menu-share symlink" test -L "$plugin_tmp/bin/omarchy-menu-share"
+
+mkdir -p "$plugin_tmp/run"
+assert_true "novaarch-trigger toggle idle stay-awake" env HOME="$plugin_tmp" XDG_STATE_HOME="$plugin_tmp/.local/state" XDG_RUNTIME_DIR="$plugin_tmp/run" \
+    ./airootfs/usr/local/bin/novaarch-trigger toggle idle stay-awake >/dev/null
+idle_on=$(HOME="$plugin_tmp" XDG_STATE_HOME="$plugin_tmp/.local/state" XDG_RUNTIME_DIR="$plugin_tmp/run" ./airootfs/usr/local/bin/novaarch-trigger toggle idle --status)
+assert_true "novaarch-trigger toggle idle status enabled" jq -e '.enabled == true' >/dev/null <<<"$idle_on"
+assert_true "novaarch-trigger toggle idle allow-idle" env HOME="$plugin_tmp" XDG_STATE_HOME="$plugin_tmp/.local/state" XDG_RUNTIME_DIR="$plugin_tmp/run" \
+    ./airootfs/usr/local/bin/novaarch-trigger toggle idle allow-idle >/dev/null
+idle_off=$(HOME="$plugin_tmp" XDG_STATE_HOME="$plugin_tmp/.local/state" XDG_RUNTIME_DIR="$plugin_tmp/run" ./airootfs/usr/local/bin/novaarch-trigger toggle idle --status)
+assert_true "novaarch-trigger toggle idle status disabled" jq -e '.enabled == false' >/dev/null <<<"$idle_off"
+assert_true "novaarch-trigger toggle screensaver off" env HOME="$plugin_tmp" XDG_STATE_HOME="$plugin_tmp/.local/state" XDG_RUNTIME_DIR="$plugin_tmp/run" \
+    ./airootfs/usr/local/bin/novaarch-trigger toggle screensaver off >/dev/null
+assert_true "novaarch-trigger toggle enabled screensaver-off" env HOME="$plugin_tmp" XDG_STATE_HOME="$plugin_tmp/.local/state" XDG_RUNTIME_DIR="$plugin_tmp/run" \
+    ./airootfs/usr/local/bin/novaarch-trigger toggle enabled screensaver-off
+assert_true "novaarch-trigger toggle screensaver on" env HOME="$plugin_tmp" XDG_STATE_HOME="$plugin_tmp/.local/state" XDG_RUNTIME_DIR="$plugin_tmp/run" \
+    ./airootfs/usr/local/bin/novaarch-trigger toggle screensaver on >/dev/null
+assert_false "novaarch-trigger toggle enabled screensaver-off after on" env HOME="$plugin_tmp" XDG_STATE_HOME="$plugin_tmp/.local/state" XDG_RUNTIME_DIR="$plugin_tmp/run" \
+    ./airootfs/usr/local/bin/novaarch-trigger toggle enabled screensaver-off
+nl_status=$(HOME="$plugin_tmp" XDG_STATE_HOME="$plugin_tmp/.local/state" XDG_RUNTIME_DIR="$plugin_tmp/run" ./airootfs/usr/local/bin/novaarch-trigger toggle nightlight --status)
+assert_true "novaarch-trigger toggle nightlight status valid json" jq -e 'has("enabled")' >/dev/null <<<"$nl_status"
 
 touch "$plugin_tmp/test-wall.png"
 assert_true "novaarch-wallpaper set --no-theme succeeds" env HOME="$plugin_tmp" XDG_STATE_HOME="$plugin_tmp/.local/state" \

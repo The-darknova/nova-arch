@@ -45,6 +45,24 @@ SHIM_LINKS=(
     omarchy-osd
     omarchy-hyprland-focus-app
     omarchy-theme-bg-set
+    omarchy-toggle-idle
+    omarchy-toggle-notification-silencing
+    omarchy-toggle-screensaver
+    omarchy-toggle-animations
+    omarchy-toggle-enabled
+    omarchy-toggle-touchpad
+    omarchy-device-touchpad
+    omarchy-device-touchscreen
+    omarchy-hw-laptop
+    omarchy-hw-touchpad
+    omarchy-hw-touchscreen
+    omarchy-capture-screenshot
+    omarchy-capture-screenrecording
+    omarchy-capture-text
+    omarchy-capture-qr
+    omarchy-reminder
+    omarchy-menu-share
+    omarchy-menu-emoji
 )
 
 install_links() {
@@ -216,11 +234,7 @@ dispatch() {
             exec hyprlock
             ;;
         omarchy-toggle-nightlight)
-            if pgrep -x hyprsunset >/dev/null 2>&1; then
-                pkill -x hyprsunset
-            elif command -v hyprsunset >/dev/null 2>&1; then
-                nohup hyprsunset -t 4500 >/dev/null 2>&1 &
-            fi
+            exec novaarch-trigger toggle nightlight "$@"
             ;;
         omarchy-toggle-bar)
             local flag="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/toggles/bar-hidden"
@@ -343,6 +357,57 @@ dispatch() {
             ;;
         omarchy-theme-bg-set)
             exec novaarch-wallpaper set "$@"
+            ;;
+        omarchy-toggle-idle)
+            exec novaarch-trigger toggle idle "$@"
+            ;;
+        omarchy-toggle-notification-silencing)
+            exec novaarch-trigger toggle notifications "$@"
+            ;;
+        omarchy-toggle-screensaver)
+            exec novaarch-trigger toggle screensaver "$@"
+            ;;
+        omarchy-toggle-animations)
+            exec novaarch-trigger toggle animations "$@"
+            ;;
+        omarchy-toggle-enabled)
+            exec novaarch-trigger toggle enabled "$@"
+            ;;
+        omarchy-toggle-touchpad|omarchy-device-touchpad)
+            exec novaarch-trigger hardware touchpad "$@"
+            ;;
+        omarchy-device-touchscreen)
+            exec novaarch-trigger hardware touchscreen "$@"
+            ;;
+        omarchy-hw-laptop)
+            exec novaarch-trigger hardware laptop-check
+            ;;
+        omarchy-hw-touchpad)
+            exec novaarch-trigger hardware touchpad check
+            ;;
+        omarchy-hw-touchscreen)
+            exec novaarch-trigger hardware touchscreen check
+            ;;
+        omarchy-capture-screenshot)
+            exec novaarch-trigger capture screenshot "$@"
+            ;;
+        omarchy-capture-screenrecording)
+            exec novaarch-trigger capture screenrecord "$@"
+            ;;
+        omarchy-capture-text)
+            exec novaarch-trigger capture text "$@"
+            ;;
+        omarchy-capture-qr)
+            exec novaarch-trigger capture qr "$@"
+            ;;
+        omarchy-reminder)
+            exec novaarch-trigger reminder "$@"
+            ;;
+        omarchy-menu-share)
+            exec novaarch-trigger share "$@"
+            ;;
+        omarchy-menu-emoji)
+            exec novaarch-shell ipc shell toggle omarchy.emojis
             ;;
         *)
             printf 'novaarch-omarchy-shim: unknown command "%s"\n' "$cmd" >&2

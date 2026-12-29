@@ -191,6 +191,7 @@ run_system_root_step() {
             "airootfs/usr/local/bin/novaarch-bar:/usr/local/bin/novaarch-bar:0755" \
             "airootfs/usr/local/bin/novaarch-osd:/usr/local/bin/novaarch-osd:0755" \
             "airootfs/usr/local/bin/novaarch-wallpaper:/usr/local/bin/novaarch-wallpaper:0755" \
+            "airootfs/usr/local/bin/novaarch-trigger:/usr/local/bin/novaarch-trigger:0755" \
             "airootfs/usr/local/bin/novaarch-omarchy-shim:/usr/local/bin/novaarch-omarchy-shim:0755" \
             "airootfs/usr/local/bin/novaarch-update:/usr/local/bin/novaarch-update:0755"; do
             src="${SYSTEM_REPO_DIR}/${entry%%:*}"

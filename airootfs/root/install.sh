@@ -1293,7 +1293,8 @@ main() {
     if [[ "$de" == "hyprland" ]]; then
         pkgs+=(
             hyprland ghostty kitty wofi waybar
-            quickshell qt6-svg qt6-multimedia qt6-5compat socat inotify-tools cava python libpulse wtype matugen awww
+            quickshell qt6-svg qt6-multimedia qt6-5compat socat inotify-tools cava python libpulse wtype matugen awww \
+            tesseract tesseract-data-eng zbar qrencode speedtest-cli
             xdg-desktop-portal-hyprland xdg-desktop-portal-gtk
             hyprpolkitagent qt5-wayland qt6-wayland
             noto-fonts ttf-jetbrains-mono-nerd ttf-bitstream-vera-mono-nerd
@@ -1362,7 +1363,7 @@ MIRRORS
     mkdir -p /mnt/usr/local/bin
     local tool
     for tool in novaarch-role novaarch-snapshot novaarch-security novaarch-update novaarch-hyprland-session \
-        novaarch-shell novaarch-plugin novaarch-bar novaarch-osd novaarch-wallpaper novaarch-omarchy-shim; do
+        novaarch-shell novaarch-plugin novaarch-bar novaarch-osd novaarch-wallpaper novaarch-trigger novaarch-omarchy-shim; do
         if [[ -f "/usr/local/bin/${tool}" ]]; then
             install -m 755 "/usr/local/bin/${tool}" "/mnt/usr/local/bin/${tool}"
         fi
@@ -1398,7 +1399,7 @@ MIRRORS
             >>/mnt/var/lib/novaarch/system-manifest.sha256
     fi
     for tool in novaarch-role novaarch-snapshot novaarch-security novaarch-update novaarch-hyprland-session \
-        novaarch-shell novaarch-plugin novaarch-bar novaarch-osd novaarch-wallpaper novaarch-omarchy-shim; do
+        novaarch-shell novaarch-plugin novaarch-bar novaarch-osd novaarch-wallpaper novaarch-trigger novaarch-omarchy-shim; do
         if [[ -f "/mnt/usr/local/bin/${tool}" ]]; then
             printf '/usr/local/bin/%s\t%s\n' "$tool" "$(sha256sum "/mnt/usr/local/bin/${tool}" | awk '{print $1}')" \
                 >>/mnt/var/lib/novaarch/system-manifest.sha256

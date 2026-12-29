@@ -1,0 +1,750 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Omarchy-compatible Trigger CLI for Nova Arch.
+# Supports toggles, capture (screenshot, screenrecord, OCR text, QR, color),
+# reminders, sharing (QR, LocalSend, LAN HTTP, Tailscale), hardware controls,
+# and quick speed tests.
+
+STATE_HOME="${XDG_STATE_HOME:-$HOME/.local/state}"
+RUNTIME_DIR="${XDG_RUNTIME_DIR:-/tmp}"
+INDICATORS_DIR="${STATE_HOME}/omarchy/indicators"
+TOGGLES_DIR="${STATE_HOME}/omarchy/toggles"
+HYPR_TOGGLES_DIR="${TOGGLES_DIR}/hypr"
+STAY_AWAKE_FILE="${INDICATORS_DIR}/stay-awake"
+STAY_AWAKE_PID="${RUNTIME_DIR}/novaarch-stay-awake.pid"
+REMINDER_DIR="${RUNTIME_DIR}/omarchy-reminders"
+
+notify_osd() {
+    local icon="$1"
+    local msg="$2"
+    if command -v novaarch-osd >/dev/null 2>&1; then
+        novaarch-osd text "$icon" "$msg" >/dev/null 2>&1 || true
+    elif command -v notify-send >/dev/null 2>&1; then
+        notify-send -t 1800 "Nova Arch" "$msg" >/dev/null 2>&1 || true
+    fi
+}
+
+refresh_indicators() {
+    if command -v novaarch-shell >/dev/null 2>&1; then
+        novaarch-shell ipc -q omarchy.indicators refresh || true
+    fi
+}
+
+# --- Toggles ---
+
+cmd_toggle_idle() {
+    local action="${1:-toggle}"
+    case "$action" in
+        status|--status)
+            if [[ -f "$STAY_AWAKE_FILE" ]]; then
+                printf '{"enabled":true,"class":"enabled","tooltip":"Allow Sleep"}\n'
+            else
+                printf '{"enabled":false,"class":"disabled","tooltip":"Stay Awake"}\n'
+            fi
+            return 0
+            ;;
+        toggle)
+            if [[ -f "$STAY_AWAKE_FILE" ]]; then
+                action="allow-idle"
+            else
+                action="stay-awake"
+            fi
+            ;;
+    esac
+
+    case "$action" in
+        stay-awake|awake|on)
+            mkdir -p "$INDICATORS_DIR"
+            : >"$STAY_AWAKE_FILE"
+            if command -v systemd-inhibit >/dev/null 2>&1; then
+                local old_pid=""
+                if [[ -f "$STAY_AWAKE_PID" ]]; then
+                    old_pid=$(cat "$STAY_AWAKE_PID" 2>/dev/null || true)
+                    [[ -n "$old_pid" ]] && kill "$old_pid" 2>/dev/null || true
+                fi
+                nohup systemd-inhibit --what=idle:sleep --who=novaarch-trigger --why="Stay Awake active" sleep infinity >/dev/null 2>&1 &
+                printf '%s\n' "$!" >"$STAY_AWAKE_PID"
+            fi
+            refresh_indicators
+            notify_osd "" "Stay Awake enabled"
+            printf 'disabled\n'
+            ;;
+        allow-idle|idle|off)
+            rm -f "$STAY_AWAKE_FILE"
+            if [[ -f "$STAY_AWAKE_PID" ]]; then
+                local pid=""
+                pid=$(cat "$STAY_AWAKE_PID" 2>/dev/null || true)
+                [[ -n "$pid" ]] && kill "$pid" 2>/dev/null || true
+                rm -f "$STAY_AWAKE_PID"
+            fi
+            refresh_indicators
+            notify_osd "" "Sleep allowed"
+            printf 'enabled\n'
+            ;;
+        *)
+            printf 'Usage: novaarch-trigger toggle idle [toggle|stay-awake|allow-idle|status]\n' >&2
+            return 1
+            ;;
+    esac
+}
+
+cmd_toggle_notifications() {
+    local state="off"
+    if command -v novaarch-shell >/dev/null 2>&1; then
+        state=$(novaarch-shell ipc notifications toggleDnd 2>/dev/null || echo "off")
+    fi
+    refresh_indicators
+    if [[ "$state" == "on" ]]; then
+        notify_osd "󰂛" "Notifications silenced"
+    else
+        notify_osd "󰂚" "Notifications enabled"
+    fi
+}
+
+cmd_toggle_nightlight() {
+    local action="${1:-toggle}"
+    if [[ "$action" == "status" || "$action" == "--status" ]]; then
+        if pgrep -x hyprsunset >/dev/null 2>&1; then
+            printf '{"enabled":true}\n'
+        else
+            printf '{"enabled":false}\n'
+        fi
+        return 0
+    fi
+    if [[ "$action" == "toggle" ]]; then
+        if pgrep -x hyprsunset >/dev/null 2>&1; then
+            action="off"
+        else
+            action="on"
+        fi
+    fi
+    case "$action" in
+        on)
+            if command -v hyprsunset >/dev/null 2>&1 && ! pgrep -x hyprsunset >/dev/null 2>&1; then
+                nohup hyprsunset -t 4500 >/dev/null 2>&1 &
+            fi
+            refresh_indicators
+            notify_osd "󰖔" "Nightlight on"
+            ;;
+        off)
+            pkill -x hyprsunset 2>/dev/null || true
+            refresh_indicators
+            notify_osd "󰖔" "Nightlight off"
+            ;;
+        *)
+            printf 'Usage: novaarch-trigger toggle nightlight [toggle|on|off|status]\n' >&2
+            return 1
+            ;;
+    esac
+}
+
+cmd_toggle_screensaver() {
+    local action="${1:-toggle}"
+    local flag="${TOGGLES_DIR}/screensaver-off"
+    if [[ "$action" == "status" || "$action" == "--status" ]]; then
+        if [[ -f "$flag" ]]; then
+            printf '{"enabled":false}\n'
+        else
+            printf '{"enabled":true}\n'
+        fi
+        return 0
+    fi
+    mkdir -p "$TOGGLES_DIR"
+    if [[ "$action" == "toggle" ]]; then
+        if [[ -f "$flag" ]]; then
+            action="on"
+        else
+            action="off"
+        fi
+    fi
+    case "$action" in
+        on)
+            rm -f "$flag"
+            notify_osd "󱄄" "Screensaver enabled"
+            ;;
+        off)
+            : >"$flag"
+            notify_osd "󱄄" "Screensaver disabled"
+            ;;
+        *)
+            printf 'Usage: novaarch-trigger toggle screensaver [toggle|on|off|status]\n' >&2
+            return 1
+            ;;
+    esac
+}
+
+cmd_toggle_animations() {
+    local action="${1:-toggle}"
+    local flag="${TOGGLES_DIR}/no-animations"
+    if [[ "$action" == "status" || "$action" == "--status" ]]; then
+        if [[ -f "$flag" ]]; then
+            printf '{"enabled":false}\n'
+        else
+            printf '{"enabled":true}\n'
+        fi
+        return 0
+    fi
+    mkdir -p "$TOGGLES_DIR"
+    if [[ "$action" == "toggle" ]]; then
+        if [[ -f "$flag" ]]; then
+            action="on"
+        else
+            action="off"
+        fi
+    fi
+    case "$action" in
+        on)
+            rm -f "$flag"
+            if command -v hyprctl >/dev/null 2>&1; then
+                hyprctl keyword animations:enabled 1 >/dev/null 2>&1 || true
+                hyprctl keyword decoration:blur:enabled 1 >/dev/null 2>&1 || true
+                hyprctl keyword decoration:shadow:enabled 1 >/dev/null 2>&1 || true
+            fi
+            notify_osd "󰗘" "Animations enabled"
+            ;;
+        off)
+            : >"$flag"
+            if command -v hyprctl >/dev/null 2>&1; then
+                hyprctl keyword animations:enabled 0 >/dev/null 2>&1 || true
+                hyprctl keyword decoration:blur:enabled 0 >/dev/null 2>&1 || true
+                hyprctl keyword decoration:shadow:enabled 0 >/dev/null 2>&1 || true
+            fi
+            notify_osd "󰗘" "Animations disabled"
+            ;;
+        *)
+            printf 'Usage: novaarch-trigger toggle animations [toggle|on|off|status]\n' >&2
+            return 1
+            ;;
+    esac
+}
+
+cmd_toggle() {
+    local sub="${1:-}"
+    shift || true
+    case "$sub" in
+        idle)          cmd_toggle_idle "$@" ;;
+        notifications|dnd) cmd_toggle_notifications "$@" ;;
+        nightlight)    cmd_toggle_nightlight "$@" ;;
+        screensaver)   cmd_toggle_screensaver "$@" ;;
+        animations)    cmd_toggle_animations "$@" ;;
+        enabled)
+            local flag="${1:-}"
+            [[ -n "$flag" && -f "${TOGGLES_DIR}/${flag}" ]]
+            ;;
+        *)
+            printf 'Usage: novaarch-trigger toggle <idle|notifications|nightlight|screensaver|animations|enabled <flag>>\n' >&2
+            return 1
+            ;;
+    esac
+}
+
+# --- Capture ---
+
+cmd_capture_screenshot() {
+    local mode="${1:-region}"
+    local out_dir="$HOME/Pictures/Screenshots"
+    local out_file
+    out_dir="${out_dir%/}"
+    mkdir -p "$out_dir"
+    out_file="${out_dir}/shot-$(date +%Y%m%d-%H%M%S).png"
+
+    if [[ "$mode" == "full" ]]; then
+        grim "$out_file"
+        wl-copy <"$out_file"
+        notify_osd "" "Screenshot saved"
+        return 0
+    fi
+
+    local freeze_pid=""
+    if command -v hyprpicker >/dev/null 2>&1; then
+        hyprpicker -r -z >/dev/null 2>&1 &
+        freeze_pid=$!
+        sleep 0.1
+    fi
+    local sel=""
+    sel=$(slurp 2>/dev/null || true)
+    [[ -n "$freeze_pid" ]] && kill "$freeze_pid" 2>/dev/null || true
+    [[ -n "$sel" ]] || return 0
+
+    grim -g "$sel" "$out_file"
+    wl-copy <"$out_file"
+    notify_osd "" "Region screenshot copied"
+}
+
+cmd_capture_screenrecord() {
+    local with_desktop=0 with_mic=0
+    while (( $# > 0 )); do
+        case "$1" in
+            --status)
+                pgrep -x wf-recorder >/dev/null 2>&1
+                return $?
+                ;;
+            --stop-recording)
+                if pgrep -x wf-recorder >/dev/null 2>&1; then
+                    pkill -INT -x wf-recorder 2>/dev/null || true
+                    sleep 0.2
+                    refresh_indicators
+                    notify_osd "" "Recording stopped"
+                fi
+                return 0
+                ;;
+            --with-desktop-audio) with_desktop=1 ;;
+            --with-microphone-audio) with_mic=1 ;;
+        esac
+        shift
+    done
+
+    if pgrep -x wf-recorder >/dev/null 2>&1; then
+        pkill -INT -x wf-recorder 2>/dev/null || true
+        refresh_indicators
+        notify_osd "" "Recording stopped"
+        return 0
+    fi
+
+    local sel=""
+    sel=$(slurp 2>/dev/null || true)
+    [[ -n "$sel" ]] || return 0
+
+    mkdir -p "$HOME/Videos"
+    local out_file="$HOME/Videos/rec-$(date +%Y%m%d-%H%M%S).mp4"
+    local -a rec_args=(-g "$sel" -f "$out_file")
+    if (( with_mic )); then
+        rec_args+=(--audio)
+    elif (( with_desktop )); then
+        local sink=""
+        if command -v pactl >/dev/null 2>&1; then
+            sink=$(pactl get-default-sink 2>/dev/null || true)
+        fi
+        if [[ -n "$sink" ]]; then
+            rec_args+=(--audio="${sink}.monitor")
+        else
+            rec_args+=(--audio)
+        fi
+    fi
+
+    nohup wf-recorder "${rec_args[@]}" >/dev/null 2>&1 &
+    sleep 0.2
+    refresh_indicators
+    notify_osd "" "Recording started"
+}
+
+cmd_capture_text() {
+    if ! command -v tesseract >/dev/null 2>&1; then
+        notify_osd "󰴑" "tesseract is not installed"
+        return 1
+    fi
+    local freeze_pid=""
+    if command -v hyprpicker >/dev/null 2>&1; then
+        hyprpicker -r -z >/dev/null 2>&1 &
+        freeze_pid=$!
+        sleep 0.1
+    fi
+    local sel=""
+    sel=$(slurp 2>/dev/null || true)
+    [[ -n "$freeze_pid" ]] && kill "$freeze_pid" 2>/dev/null || true
+    [[ -n "$sel" ]] || return 0
+
+    local text=""
+    text=$(grim -g "$sel" - | tesseract stdin stdout --oem 1 --psm 6 -l "${OMARCHY_OCR_LANGS:-eng}" --dpi 300 -c preserve_interword_spaces=1 2>/dev/null || true)
+    if [[ -z "$text" ]]; then
+        notify_osd "󰴑" "No text detected"
+        return 1
+    fi
+    printf '%s' "$text" | wl-copy
+    notify_osd "󰴑" "Text copied (OCR)"
+}
+
+cmd_capture_qr() {
+    if ! command -v zbarimg >/dev/null 2>&1; then
+        notify_osd "󰐲" "zbarimg is not installed"
+        return 1
+    fi
+    local freeze_pid=""
+    if command -v hyprpicker >/dev/null 2>&1; then
+        hyprpicker -r -z >/dev/null 2>&1 &
+        freeze_pid=$!
+        sleep 0.1
+    fi
+    local sel=""
+    sel=$(slurp 2>/dev/null || true)
+    [[ -n "$freeze_pid" ]] && kill "$freeze_pid" 2>/dev/null || true
+    [[ -n "$sel" ]] || return 0
+
+    local result=""
+    result=$(grim -g "$sel" - | zbarimg -q --raw -Sdisable -Sqrcode.enable - 2>/dev/null || true)
+    if [[ -z "$result" ]]; then
+        notify_osd "󰐲" "No QR code found"
+        return 1
+    fi
+    # Sensitive copy avoids leaking OTP/2FA secrets into clipboard history or logs.
+    printf '%s' "$result" | wl-copy --sensitive
+    notify_osd "󰐲" "QR code copied"
+}
+
+cmd_capture() {
+    local sub="${1:-screenshot}"
+    shift || true
+    case "$sub" in
+        screenshot)   cmd_capture_screenshot "$@" ;;
+        screenrecord) cmd_capture_screenrecord "$@" ;;
+        text|ocr)     cmd_capture_text "$@" ;;
+        qr)           cmd_capture_qr "$@" ;;
+        color)
+            pkill hyprpicker 2>/dev/null || hyprpicker -a
+            ;;
+        *)
+            printf 'Usage: novaarch-trigger capture <screenshot|screenrecord|text|qr|color>\n' >&2
+            return 1
+            ;;
+    esac
+}
+
+# --- Reminders ---
+
+cmd_reminder() {
+    local arg="${1:-show}"
+    case "$arg" in
+        -i|--interactive)
+            if command -v novaarch-shell >/dev/null 2>&1; then
+                if novaarch-shell ipc shell summon omarchy.reminders "{}" >/dev/null 2>&1; then
+                    return 0
+                fi
+            fi
+            notify_osd "󰢌" "Use: novaarch-trigger reminder <minutes> [message]"
+            ;;
+        show)
+            shift || true
+            local as_json=0
+            if [[ "${1:-}" == "--json" || "${1:-}" == "-j" ]]; then
+                as_json=1
+            fi
+            local now unit next remaining msg body="" count=0
+            local items="[]"
+            now=$(date +%s)
+            local timer_rows=""
+            if command -v systemctl >/dev/null 2>&1; then
+                timer_rows=$(systemctl --user list-timers --all --output=json "omarchy-reminder-*.timer" 2>/dev/null | jq -r '.[]? | [.unit, (.next // 0)] | @tsv' || true)
+            fi
+            while IFS=$'\t' read -r unit next; do
+                [[ -z "$unit" || -z "$next" ]] && continue
+                next=$(( next / 1000000 ))
+                (( next <= now )) && continue
+                remaining=$(( next - now ))
+                count=$(( count + 1 ))
+                local stem="${unit%.timer}"
+                msg=""
+                if [[ -f "${REMINDER_DIR}/${stem}.message" ]]; then
+                    msg=$(cat "${REMINDER_DIR}/${stem}.message" 2>/dev/null || true)
+                fi
+                [[ -n "$msg" ]] || msg="Reminder"
+                body+="${msg} in $(( remaining / 60 ))m $(( remaining % 60 ))s"$'\n'
+                items=$(jq -c --arg unit "$stem" --arg msg "$msg" --argjson rem "$remaining" \
+                    '. + [{unit:$unit, message:$msg, remainingSeconds:$rem}]' <<<"$items")
+            done <<<"$timer_rows"
+            if (( as_json )); then
+                jq -cn --argjson count "$count" --argjson reminders "$items" \
+                    '{count:$count, tooltip: (if $count == 0 then "Set reminder" else ($count|tostring) + " active reminder(s)" end), reminders:$reminders}'
+            elif [[ -z "$body" ]]; then
+                notify_osd "󰢌" "No upcoming reminders"
+            else
+                notify_osd "󰢌" "${body%$'\n'}"
+            fi
+            ;;
+        clear)
+            if command -v systemctl >/dev/null 2>&1; then
+                local u
+                while IFS= read -r u; do
+                    [[ -n "$u" ]] && systemctl --user stop "$u" >/dev/null 2>&1 || true
+                done < <(systemctl --user list-timers --all --output=json "omarchy-reminder-*.timer" 2>/dev/null | jq -r '.[].unit' || true)
+            fi
+            rm -rf "$REMINDER_DIR"
+            refresh_indicators
+            notify_osd "󰢌" "Reminders cleared"
+            ;;
+        [0-9]*)
+            local mins="$1"
+            shift || true
+            local msg="${*:-Reminder (${mins}m)}"
+            local unit="omarchy-reminder-${mins}m-$(date +%s)"
+            mkdir -p "$REMINDER_DIR"
+            printf '%s\n' "$msg" >"${REMINDER_DIR}/${unit}.message"
+            systemd-run --user --quiet --on-active="${mins}m" --unit="$unit" \
+                /usr/local/bin/novaarch-osd text "󰢌" "$msg" 5000 >/dev/null 2>&1 || true
+            refresh_indicators
+            notify_osd "󰢌" "Reminder set for ${mins}m"
+            ;;
+        *)
+            printf 'Usage: novaarch-trigger reminder <-i | <minutes> [message] | show [--json] | clear>\n' >&2
+            return 1
+            ;;
+    esac
+}
+
+# --- Share ---
+
+cmd_share_clipboard_qr() {
+    if ! command -v qrencode >/dev/null 2>&1; then
+        notify_osd "󰐲" "qrencode is not installed"
+        return 1
+    fi
+    local data=""
+    data=$(wl-paste 2>/dev/null || true)
+    if [[ -z "$data" ]]; then
+        notify_osd "󰐲" "Clipboard is empty"
+        return 1
+    fi
+    local tmp_png
+    tmp_png=$(mktemp --suffix=.png)
+    printf '%s' "$data" | qrencode -s 10 -o "$tmp_png"
+    if command -v loupe >/dev/null 2>&1; then
+        nohup loupe "$tmp_png" >/dev/null 2>&1 &
+    elif command -v xdg-open >/dev/null 2>&1; then
+        nohup xdg-open "$tmp_png" >/dev/null 2>&1 &
+    fi
+}
+
+cmd_share() {
+    local mode="${1:-clipboard}"
+    shift || true
+    case "$mode" in
+        clipboard-qr)
+            cmd_share_clipboard_qr
+            ;;
+        clipboard)
+            if command -v localsend >/dev/null 2>&1; then
+                local tmp_txt
+                tmp_txt=$(mktemp --suffix=.txt)
+                wl-paste >"$tmp_txt"
+                systemd-run --user --quiet --collect localsend --headless send "$tmp_txt"
+            else
+                cmd_share_clipboard_qr
+            fi
+            ;;
+        file|folder)
+            local -a paths=("$@")
+            if (( ${#paths[@]} == 0 )) && command -v zenity >/dev/null 2>&1; then
+                local picked=""
+                if [[ "$mode" == "folder" ]]; then
+                    picked=$(zenity --file-selection --directory --title="Share Folder" 2>/dev/null || true)
+                else
+                    picked=$(zenity --file-selection --multiple --separator=$'\n' --title="Share File(s)" 2>/dev/null || true)
+                fi
+                [[ -n "$picked" ]] || return 0
+                mapfile -t paths <<<"$picked"
+            fi
+            (( ${#paths[@]} > 0 )) || return 0
+            if command -v localsend >/dev/null 2>&1; then
+                systemd-run --user --quiet --collect localsend --headless send "${paths[@]}"
+            else
+                local share_target="${paths[0]}"
+                local serve_dir="$share_target"
+                [[ -f "$share_target" ]] && serve_dir="$(dirname "$share_target")"
+                local ip=""
+                ip=$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src"){print $(i+1); exit}}' || echo "127.0.0.1")
+                local url="http://${ip}:8000/"
+                notify_osd "" "LAN share ready at ${url}"
+                if command -v ghostty >/dev/null 2>&1; then
+                    nohup ghostty -e bash -c "printf 'Sharing %s\nURL: %s\n\n' '$serve_dir' '$url'; command -v qrencode >/dev/null 2>&1 && qrencode -t ANSIUTF8 '$url'; python3 -m http.server 8000 -d '$serve_dir'" >/dev/null 2>&1 &
+                fi
+            fi
+            ;;
+        receive)
+            if command -v localsend >/dev/null 2>&1; then
+                nohup localsend >/dev/null 2>&1 &
+            elif command -v tailscale >/dev/null 2>&1; then
+                mkdir -p "$HOME/Downloads"
+                tailscale file get "$HOME/Downloads" >/dev/null 2>&1 || true
+                notify_osd "󰥦" "Checked Tailscale incoming files"
+            else
+                notify_osd "󰥦" "Install localsend or use Tailscale to receive files"
+            fi
+            ;;
+        *)
+            printf 'Usage: novaarch-trigger share <clipboard|clipboard-qr|file|folder|receive>\n' >&2
+            return 1
+            ;;
+    esac
+}
+
+# --- Hardware ---
+
+find_internal_display() {
+    if command -v hyprctl >/dev/null 2>&1; then
+        hyprctl monitors all -j 2>/dev/null | jq -r '.[]?.name | select(test("^(eDP|LVDS)-"))' | head -n 1 || true
+    fi
+}
+
+cmd_hardware_laptop_display() {
+    local action="${1:-toggle}"
+    local flag="${HYPR_TOGGLES_DIR}/internal-monitor-disable"
+    local internal=""
+    internal=$(find_internal_display)
+    [[ -n "$internal" ]] || return 0
+
+    if [[ "$action" == "status" ]]; then
+        if [[ -f "$flag" ]]; then
+            printf 'off\n'
+        else
+            printf 'on\n'
+        fi
+        return 0
+    fi
+    mkdir -p "$HYPR_TOGGLES_DIR"
+    if [[ "$action" == "toggle" ]]; then
+        if [[ -f "$flag" ]]; then
+            action="on"
+        else
+            action="off"
+        fi
+    fi
+    if [[ "$action" == "off" ]]; then
+        local ext_count=0
+        ext_count=$(hyprctl monitors -j 2>/dev/null | jq '[.[]? | select(.name | test("^(eDP|LVDS)-") | not)] | length' || echo 0)
+        if (( ext_count == 0 )); then
+            notify_osd "󰛧" "Cannot disable only display"
+            return 1
+        fi
+        hyprctl keyword monitor "${internal},disable" >/dev/null 2>&1 || true
+        : >"$flag"
+        notify_osd "󰛧" "Laptop display off"
+    else
+        hyprctl keyword monitor "${internal},preferred,auto,auto" >/dev/null 2>&1 || true
+        rm -f "$flag"
+        notify_osd "󰛧" "Laptop display on"
+    fi
+}
+
+cmd_hardware_input_toggle() {
+    local kind="$1"
+    local action="${2:-toggle}"
+    local flag="${HYPR_TOGGLES_DIR}/${kind}-disabled-name"
+    local dev_name=""
+
+    if command -v hyprctl >/dev/null 2>&1; then
+        if [[ "$kind" == "touchpad" ]]; then
+            dev_name=$(hyprctl devices -j 2>/dev/null | jq -r '.mice[]?.name | select(test("touchpad|trackpad"; "i"))' | head -n 1 || true)
+        else
+            dev_name=$(hyprctl devices -j 2>/dev/null | jq -r '.touch[]?.name' | head -n 1 || true)
+        fi
+    fi
+
+    if [[ "$action" == "check" ]]; then
+        [[ -n "$dev_name" ]]
+        return $?
+    fi
+    [[ -n "$dev_name" ]] || return 0
+    mkdir -p "$HYPR_TOGGLES_DIR"
+
+    if [[ "$action" == "toggle" ]]; then
+        if [[ -f "$flag" ]]; then
+            action="on"
+        else
+            action="off"
+        fi
+    fi
+
+    if [[ "$action" == "off" ]]; then
+        hyprctl keyword "device[${dev_name}]:enabled" false >/dev/null 2>&1 || true
+        printf '%s\n' "$dev_name" >"$flag"
+        notify_osd "󰟸" "${kind^} disabled"
+    else
+        hyprctl keyword "device[${dev_name}]:enabled" true >/dev/null 2>&1 || true
+        rm -f "$flag"
+        notify_osd "󰟸" "${kind^} enabled"
+    fi
+}
+
+cmd_hardware() {
+    local sub="${1:-}"
+    shift || true
+    case "$sub" in
+        laptop-check)
+            local internal=""
+            internal=$(find_internal_display)
+            [[ -n "$internal" ]]
+            ;;
+        laptop-display) cmd_hardware_laptop_display "$@" ;;
+        mirror-display)
+            if command -v novaarch-display-switch >/dev/null 2>&1; then
+                novaarch-display-switch
+            fi
+            ;;
+        touchpad)    cmd_hardware_input_toggle touchpad "$@" ;;
+        touchscreen) cmd_hardware_input_toggle touchscreen "$@" ;;
+        *)
+            printf 'Usage: novaarch-trigger hardware <laptop-check|laptop-display|mirror-display|touchpad|touchscreen>\n' >&2
+            return 1
+            ;;
+    esac
+}
+
+# --- Speed Tests ---
+
+cmd_test() {
+    local sub="${1:-network}"
+    case "$sub" in
+        network)
+            local term_cmd="if command -v speedtest-cli >/dev/null 2>&1; then speedtest-cli; else curl -o /dev/null -w 'Download speed: %{speed_download} B/s\n' https://speed.cloudflare.com/__down?bytes=25000000; fi; echo; read -rn1 -p 'Press any key...'"
+            if command -v ghostty >/dev/null 2>&1; then
+                nohup ghostty -e bash -c "$term_cmd" >/dev/null 2>&1 &
+            elif command -v kitty >/dev/null 2>&1; then
+                nohup kitty -e bash -c "$term_cmd" >/dev/null 2>&1 &
+            else
+                bash -c "$term_cmd"
+            fi
+            ;;
+        disk)
+            local cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}"
+            local term_cmd="mkdir -p '$cache_dir'; f='$cache_dir/novaarch-disktest.tmp'; trap 'rm -f \"\$f\"' EXIT; echo 'Write test (256 MiB):'; dd if=/dev/zero of=\"\$f\" bs=1M count=256 oflag=direct status=progress 2>&1 || true; echo; echo 'Read test (256 MiB):'; dd if=\"\$f\" of=/dev/null bs=1M iflag=direct status=progress 2>&1 || true; echo; read -rn1 -p 'Press any key...'"
+            if command -v ghostty >/dev/null 2>&1; then
+                nohup ghostty -e bash -c "$term_cmd" >/dev/null 2>&1 &
+            elif command -v kitty >/dev/null 2>&1; then
+                nohup kitty -e bash -c "$term_cmd" >/dev/null 2>&1 &
+            else
+                bash -c "$term_cmd"
+            fi
+            ;;
+        *)
+            printf 'Usage: novaarch-trigger test <network|disk>\n' >&2
+            return 1
+            ;;
+    esac
+}
+
+usage() {
+    cat <<'EOF'
+Usage: novaarch-trigger <group> <action> [args...]
+
+Groups:
+  toggle <idle|notifications|nightlight|screensaver|animations|enabled>
+  capture <screenshot|screenrecord|text|qr|color>
+  reminder <-i | <minutes> [msg] | show [--json] | clear>
+  share <clipboard|clipboard-qr|file|folder|receive>
+  hardware <laptop-check|laptop-display|mirror-display|touchpad|touchscreen>
+  test <network|disk>
+EOF
+}
+
+main() {
+    local group="${1:-}"
+    shift || true
+    case "$group" in
+        toggle)   cmd_toggle "$@" ;;
+        capture)  cmd_capture "$@" ;;
+        reminder) cmd_reminder "$@" ;;
+        share)    cmd_share "$@" ;;
+        hardware) cmd_hardware "$@" ;;
+        test)     cmd_test "$@" ;;
+        -h|--help|"") usage ;;
+        *)
+            printf 'novaarch-trigger: unknown group "%s"\n' "$group" >&2
+            usage >&2
+            exit 1
+            ;;
+    esac
+}
+
+if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
+    main "$@"
+fi
